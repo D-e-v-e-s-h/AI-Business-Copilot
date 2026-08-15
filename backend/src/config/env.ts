@@ -1,0 +1,26 @@
+import "dotenv/config";
+
+import { z } from "zod";
+
+const environmentSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
+  GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
+  REDIS_URL: z
+    .string()
+    .trim()
+    .url("REDIS_URL must be a valid Redis URL")
+    .refine((value) => ["redis:", "rediss:"].includes(new URL(value).protocol), {
+      message: "REDIS_URL must use redis:// or rediss://"
+    })
+});
+
+const parsedEnvironment = environmentSchema.safeParse(process.env);
+
+if (!parsedEnvironment.success) {
+  console.error("Invalid environment configuration:", parsedEnvironment.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+export const env = parsedEnvironment.data;
