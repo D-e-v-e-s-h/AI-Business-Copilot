@@ -1,6 +1,6 @@
 # AI Business Copilot Backend
 
-Milestones 1–3 provide the minimal Node.js, TypeScript, and Express foundation plus centralized Firestore and Redis client initialization. They intentionally contain no API routes, authentication, repositories, AI workflow, background jobs, or business modules.
+Milestones 1–4 provide the minimal Node.js, TypeScript, and Express foundation, centralized Firestore and Redis client initialization, and shared error handling. They intentionally contain no API routes, authentication, repositories, AI workflow, background jobs, or business modules.
 
 ## Requirements
 
