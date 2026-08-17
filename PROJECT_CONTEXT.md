@@ -70,14 +70,37 @@ src/
 ├── config/
 └── app.ts
 
-Modules may contain:
-- controller/
-- service/
-- repository/
-- dto/
-- routes/
+### Clean Architecture
 
-Do not create unnecessary files in advance. Define files as implementation proceeds. DTOs are module-specific.
+The backend follows Clean Architecture throughout implementation.
+
+Business modules should separate responsibilities into:
+
+- Presentation: routes, controllers, request/response DTOs
+- Application: use cases
+- Domain: entities, business rules, and repository interfaces
+- Infrastructure: repository implementations and external infrastructure integrations
+
+Typical dependency flow:
+
+Route
+→ Controller
+→ Use Case
+→ Domain/Repository Interface
+→ Infrastructure Repository
+→ Firestore / Redis / External API
+
+Rules:
+- Controllers handle HTTP concerns and delegate business operations to use cases.
+- Use cases contain application/business logic.
+- Use cases must not directly depend on Express, Firestore, Redis, OpenAI, LangGraph, BullMQ, or other infrastructure/framework implementations.
+- Repository interfaces belong to the appropriate inner layer.
+- Repository implementations belong to infrastructure.
+- Database models and API DTOs remain separate.
+- Request and response DTOs remain separate.
+- Do not add a service layer when it would merely duplicate a use case.
+- Do not create unnecessary files or layers in advance. Introduce the required components as each module is implemented.
+
 
 ## Chapter 4 — Firestore Design
 
@@ -148,7 +171,7 @@ Permissions are assigned individually to roles.
 ## Chapter 5 — REST API Architecture
 
 Request flow:
-Route → Controller → Service → Repository
+Route → Controller → Use Case → Repository Interface → Repository Implementation → Firestore / Redis / External API
 
 Important API areas:
 - Integration APIs
@@ -264,8 +287,9 @@ Request
 → Authorization Middleware
 → Validation Middleware
 → Controller
-→ Service
-→ Repository
+→ Use Case
+→ Repository Interface
+→ Repository Implementation
 
 Authentication failure → 401 Unauthorized.
 Authorization failure → 403 Forbidden.
@@ -627,6 +651,12 @@ Do not directly expose Firestore documents.
 16. Build the backend incrementally rather than generating the entire application in one step.
 17. Inspect the existing project state before modifying files.
 18. Before major architectural changes, stop and request approval.
+19. Follow Clean Architecture throughout backend implementation.
+20. Business logic must remain independent of frameworks and infrastructure.
+21. Use cases are the application layer for business operations.
+22. Controllers must delegate business operations to use cases rather than containing business logic.
+23. Infrastructure implementations must depend on abstractions defined by inner layers.
+24. Do not introduce a Service layer merely as an additional pass-through between Controller and Use Case.
 
 # Chapter 10 — Backend Implementation
 
@@ -636,7 +666,39 @@ The current phase is Chapter 10 — Backend Implementation.
 
 The project directory may initially be empty. First initialize the Node.js + TypeScript + Express backend, then implement infrastructure and modules incrementally.
 
-Recommended implementation order:
+### Clean Architecture Implementation Rule
+
+The backend follows Clean Architecture throughout implementation.
+
+Infrastructure and shared foundation are implemented first.
+
+For every business module, implementation follows:
+
+Presentation
+→ Route
+→ Controller
+→ DTO/Validation
+
+Application
+→ Use Case
+
+Domain
+→ Entities
+→ Repository Interfaces
+
+Infrastructure
+→ Repository Implementations
+→ External services/infrastructure
+
+Dependencies must point inward. Use cases and domain logic must not
+directly depend on Express, Firestore, Redis, OpenAI, LangGraph,
+BullMQ, or other infrastructure/framework implementations.
+
+Do not create empty Clean Architecture layers in advance. Create them
+when the relevant module is implemented.
+
+### Recommended Implementation Order
+
 1. Project initialization
 2. Express + TypeScript setup
 3. Configuration/environment handling
