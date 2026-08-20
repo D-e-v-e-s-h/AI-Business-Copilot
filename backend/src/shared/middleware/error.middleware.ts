@@ -10,12 +10,18 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
   }
 
   if (error instanceof AppError && error.isOperational) {
+    const errorDetails: { code: string; fields?: Readonly<Record<string, string>> } = {
+      code: error.code
+    };
+
+    if (error.fields) {
+      errorDetails.fields = error.fields;
+    }
+
     response.status(error.statusCode).json({
       success: false,
       message: error.message,
-      error: {
-        code: error.code
-      }
+      error: errorDetails
     });
     return;
   }

@@ -11,11 +11,19 @@ export class AppError extends Error {
 
   public readonly statusCode: ErrorStatusCode;
 
-  public constructor(message: string, statusCode: ErrorStatusCode, code = ERROR_CODE_BY_STATUS[statusCode]) {
+  public readonly fields?: Readonly<Record<string, string>>;
+
+  public constructor(
+    message: string,
+    statusCode: ErrorStatusCode,
+    code = ERROR_CODE_BY_STATUS[statusCode],
+    fields?: Readonly<Record<string, string>>
+  ) {
     super(message);
     this.name = "AppError";
     this.statusCode = statusCode;
     this.code = code;
+    this.fields = fields;
 
     Error.captureStackTrace?.(this, AppError);
   }

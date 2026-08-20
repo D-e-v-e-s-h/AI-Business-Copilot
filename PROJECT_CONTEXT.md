@@ -7,6 +7,20 @@ Chapters 1–9 are frozen. Do not redesign them during implementation unless a g
 
 The detailed visual architecture is maintained separately in the project's Excalidraw file.
 
+## Backend Implementation Progress
+
+- Milestone 1 — Node.js / TypeScript / Express Foundation: initialized the private npm backend, TypeScript configuration, Express app, JSON parsing, and server startup.
+- Milestone 2 — Configuration and Environment Handling: added dotenv loading and Zod validation for runtime environment variables, including port and service configuration.
+- Milestone 3 — Firestore and Redis Infrastructure: added centralized Firebase Admin/Firestore initialization and a lazy Redis client under infrastructure.
+- Milestone 4 — Shared Error Handling: added typed error codes, `AppError`, centralized Express error middleware, and the standard API error response format.
+- Milestone 5 — Zod Validation Infrastructure: added reusable request validation middleware; strict validation for body, query, and params; validated data through `request.validated`; centralized `VALIDATION_ERROR` handling; field-level validation errors; and validation middleware tests.
+- Milestone 6 — JWT Authentication Middleware: added reusable main-application Bearer-token verification with the configured JWT secret, expiration and required identity-claim checks, validated `req.user` identity data, centralized `UNAUTHORIZED` responses, and authentication middleware tests. Login, refresh tokens, and authorization/RBAC remain separate future work.
+- Milestone 7 — Authorization / RBAC: added reusable `requirePermission(permission)` enforcement middleware (`shared/middleware/authorize.middleware.ts`) that runs after `authenticateJwt` and depends only on a `PermissionChecker` use-case interface, never on Firestore/Redis directly. Added the `ai-permissions` module's domain repository interface and `CheckPermissionUseCase` (application layer), a Firestore-backed `PermissionRepository` implementation (permanent source of truth, reading `ai_roles`/`ai_permissions`), and a Redis `CachedPermissionRepository` cache-aside decorator (cache hit/miss, fail-open to Firestore on cache errors) — composed in a lazily-imported `modules/ai-permissions/index.ts` composition root so the enforcement path is only wired to real infrastructure at request time. When Firestore has no document for one of the six default roles, the repository falls back to the frozen permission matrix compiled into code (`domain/constants/default-permission-matrix.ts`); custom roles have no fallback and must exist in Firestore. Role/permission CRUD management APIs were intentionally not built (future module). Added tests covering allowed/denied permission checks, 403 Forbidden, authentication-failure 401 (unchanged from Milestone 6), Redis cache hit/miss, and default-role fallback.
+
+Current milestone: 7 — Authorization / RBAC
+Status: Completed
+Next milestone: 8 — Integration Module
+
 ## Chapter 1 — Project Overview
 The AI Business Copilot is a generic AI layer that integrates with different customer applications.
 

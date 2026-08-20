@@ -7,6 +7,7 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
+  MAIN_APP_JWT_SECRET: z.string().trim().min(1).optional(),
   REDIS_URL: z
     .string()
     .trim()
