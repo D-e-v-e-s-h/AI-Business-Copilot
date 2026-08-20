@@ -8,6 +8,13 @@ const environmentSchema = z.object({
   FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
   MAIN_APP_JWT_SECRET: z.string().trim().min(1).optional(),
+  INTEGRATION_CREDENTIALS_ENCRYPTION_KEY: z
+    .string()
+    .trim()
+    .refine((value) => Buffer.from(value, "base64").length === 32, {
+      message: "INTEGRATION_CREDENTIALS_ENCRYPTION_KEY must be a base64-encoded 32-byte key"
+    })
+    .optional(),
   REDIS_URL: z
     .string()
     .trim()

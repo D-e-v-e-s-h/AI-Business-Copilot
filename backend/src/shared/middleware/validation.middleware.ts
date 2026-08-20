@@ -8,7 +8,7 @@ const REQUEST_COMPONENTS = ["body", "query", "params"] as const;
 
 type RequestComponent = (typeof REQUEST_COMPONENTS)[number];
 
-export type RequestValidationSchema = Partial<Record<RequestComponent, z.AnyZodObject>>;
+export type RequestValidationSchema = Partial<Record<RequestComponent, z.ZodTypeAny>>;
 
 export type ValidatedRequestData = Partial<Record<RequestComponent, unknown>>;
 
@@ -43,7 +43,12 @@ export const validateRequest = (schemas: RequestValidationSchema): RequestHandle
         continue;
       }
 
-      const result = schema.strict().safeParse(request[component]);
+      // Plain object schemas get strictness enforced here for convenience. Schemas
+      // wrapped in refinements (e.g. via superRefine, used for cross-field DTO
+      // rules) must already build strictness into their inner object themselves,
+      // since .strict() does not exist on a ZodEffects wrapper.
+      const strictSchema = schema instanceof z.ZodObject ? schema.strict() : schema;
+      const result = strictSchema.safeParse(request[component]);
 
       if (result.success) {
         validated[component] = result.data;
