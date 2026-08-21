@@ -1,0 +1,47 @@
+import { Router } from "express";
+
+import { authenticateJwt } from "../../../shared/middleware/auth.middleware.js";
+import { requirePermission } from "../../../shared/middleware/authorize.middleware.js";
+import { validateRequest } from "../../../shared/middleware/validation.middleware.js";
+import {
+  getAnalyticsController,
+  listAnalyticsController,
+  listAnalyticsForApplicationController
+} from "../controller/analytics.controller.js";
+import { analyticsIdParamsSchema } from "../dto/analytics-id.params.js";
+import { applicationIdParamsSchema } from "../dto/application-id.params.js";
+import { listAnalyticsForApplicationQuerySchema } from "../dto/list-analytics-for-application.query.js";
+import { listAnalyticsQuerySchema } from "../dto/list-analytics.query.js";
+
+/**
+ * Route → Controller → Use Case → Domain/Repository Interface → Infrastructure Repository.
+ * JWT authentication → RBAC authorization → Zod validation → controller, per
+ * PROJECT_CONTEXT.md Chapter 7 "Middleware Order". Matches Architecture_Design.
+ * excalidraw's frozen "ANALYTICS APIs" table exactly — three read-only endpoints
+ * over pre-calculated analytics snapshots (the Reports pipeline that writes them
+ * is out of scope for this milestone). No create/update/delete API is defined.
+ */
+export const analyticsRoutes = Router();
+
+analyticsRoutes.use(authenticateJwt());
+
+analyticsRoutes.get(
+  "/",
+  requirePermission("analytics:view"),
+  validateRequest({ query: listAnalyticsQuerySchema }),
+  listAnalyticsController()
+);
+
+analyticsRoutes.get(
+  "/application/:applicationId",
+  requirePermission("analytics:view"),
+  validateRequest({ params: applicationIdParamsSchema, query: listAnalyticsForApplicationQuerySchema }),
+  listAnalyticsForApplicationController()
+);
+
+analyticsRoutes.get(
+  "/:analyticsId",
+  requirePermission("analytics:view"),
+  validateRequest({ params: analyticsIdParamsSchema }),
+  getAnalyticsController()
+);
