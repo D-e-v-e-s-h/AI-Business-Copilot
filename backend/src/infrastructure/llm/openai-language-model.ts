@@ -1,0 +1,154 @@
+import type {
+  AiLanguageModel,
+  IntentAnalysisResult,
+  ParameterExtractionInput,
+  ResponseGenerationInput,
+  ToolCandidateSummary
+} from "../../modules/ai/graph/domain/ports/language-model.js";
+
+export type ChatCompletionMessage = { role: "system" | "user"; content: string };
+
+/**
+ * Narrow structural interface over the `openai` SDK's chat completions call —
+ * mirrors the constructor-injected client pattern used for Firestore/Redis
+ * infra repositories, so tests can inject a fake without importing `openai`
+ * or config/env.ts.
+ */
+export interface ChatCompletionsClient {
+  chat: {
+    completions: {
+      create(params: {
+        model: string;
+        messages: ChatCompletionMessage[];
+        temperature?: number;
+        response_format?: { type: "json_object" };
+      }): Promise<{ choices: Array<{ message: { content: string | null } }> }>;
+    };
+  };
+}
+
+const INTENT_ANALYSIS_SYSTEM_PROMPT =
+  'You classify a user message sent to an AI business copilot. Respond with a single JSON object: {"intent": "NO_TOOL" | "SINGLE_TOOL"}. Use SINGLE_TOOL only when answering requires calling one specific business API action (looking up, creating, or updating specific business data). Use NO_TOOL for greetings, general questions, or anything answerable from conversation alone.';
+
+const TOOL_SELECTION_SYSTEM_PROMPT =
+  'Given a user message and a JSON list of candidate business API tools (toolId, toolName, description, keywords), pick the single best matching tool. Respond with a single JSON object: {"toolId": "<id>"} or {"toolId": null} if none of the candidates are appropriate for the request.';
+
+const PARAMETER_EXTRACTION_SYSTEM_PROMPT =
+  "Extract values for the given API parameters from the user message. Respond with a single JSON object mapping each parameter name to its extracted value. Omit a parameter entirely if its value cannot be confidently determined from the message. Do not guess or invent values.";
+
+const RESPONSE_GENERATION_SYSTEM_PROMPT =
+  "You are the AI Business Copilot, responding to a user in clear, human-friendly language. If missingParameters is non-empty, ask the user specifically for those values instead of guessing or claiming an action was completed. Never mention internal tool identifiers, API endpoints, credentials, or other system implementation details.";
+
+const requestJson = async (
+  client: ChatCompletionsClient,
+  model: string,
+  systemPrompt: string,
+  userPayload: string
+): Promise<unknown> => {
+  const completion = await client.chat.completions.create({
+    model,
+    temperature: 0,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPayload }
+    ]
+  });
+
+  const content = completion.choices[0]?.message.content;
+
+  if (!content) {
+    throw new Error("OpenAI returned an empty response.");
+  }
+
+  try {
+    return JSON.parse(content);
+  } catch {
+    throw new Error("OpenAI returned a response that was not valid JSON.");
+  }
+};
+
+export class OpenAiLanguageModel implements AiLanguageModel {
+  public constructor(
+    private readonly client: ChatCompletionsClient,
+    private readonly model: string
+  ) {}
+
+  public async analyzeIntent(input: { userMessage: string }): Promise<IntentAnalysisResult> {
+    const result = await requestJson(this.client, this.model, INTENT_ANALYSIS_SYSTEM_PROMPT, input.userMessage);
+
+    if (result && typeof result === "object" && "intent" in result) {
+      const { intent } = result as { intent: unknown };
+
+      if (intent === "NO_TOOL" || intent === "SINGLE_TOOL") {
+        return intent;
+      }
+    }
+
+    throw new Error("OpenAI returned an unrecognized intent.");
+  }
+
+  public async selectTool(input: { userMessage: string; candidates: ToolCandidateSummary[] }): Promise<string | null> {
+    const result = await requestJson(
+      this.client,
+      this.model,
+      TOOL_SELECTION_SYSTEM_PROMPT,
+      JSON.stringify({ userMessage: input.userMessage, candidates: input.candidates })
+    );
+
+    if (result && typeof result === "object" && "toolId" in result) {
+      const { toolId } = result as { toolId: unknown };
+
+      if (toolId === null || typeof toolId === "string") {
+        return toolId;
+      }
+    }
+
+    throw new Error("OpenAI returned an unrecognized tool selection.");
+  }
+
+  public async extractParameters(input: ParameterExtractionInput): Promise<Record<string, unknown>> {
+    const result = await requestJson(
+      this.client,
+      this.model,
+      PARAMETER_EXTRACTION_SYSTEM_PROMPT,
+      JSON.stringify({ userMessage: input.userMessage, parameters: input.parameters })
+    );
+
+    if (result && typeof result === "object" && !Array.isArray(result)) {
+      return result as Record<string, unknown>;
+    }
+
+    throw new Error("OpenAI returned an unrecognized parameter extraction result.");
+  }
+
+  public async generateResponse(input: ResponseGenerationInput): Promise<string> {
+    const completion = await this.client.chat.completions.create({
+      model: this.model,
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: RESPONSE_GENERATION_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: JSON.stringify({
+            userMessage: input.userMessage,
+            intent: input.intent,
+            selectedTool: input.selectedTool
+              ? { toolName: input.selectedTool.toolName, description: input.selectedTool.description }
+              : null,
+            toolParameters: input.toolParameters,
+            missingParameters: input.missingParameters
+          })
+        }
+      ]
+    });
+
+    const content = completion.choices[0]?.message.content;
+
+    if (!content || !content.trim()) {
+      throw new Error("OpenAI returned an empty response.");
+    }
+
+    return content.trim();
+  }
+}

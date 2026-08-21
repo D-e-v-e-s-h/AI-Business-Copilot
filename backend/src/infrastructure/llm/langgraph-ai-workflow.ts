@@ -1,0 +1,253 @@
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+
+import { FALLBACK_RESPONSE_MESSAGE, MAX_RESPONSE_RETRIES } from "../../modules/ai/graph/domain/constants/workflow.constants.js";
+import type { AiLanguageModel, ToolCandidateSummary } from "../../modules/ai/graph/domain/ports/language-model.js";
+import type { AiWorkflowInput, AiWorkflowPort } from "../../modules/ai/graph/domain/ports/ai-workflow.js";
+import type { ToolSearchPort } from "../../modules/ai/graph/domain/ports/tool-search.js";
+import { findMissingRequiredParameters } from "../../modules/ai/graph/domain/services/parameter-validator.service.js";
+import { isFinalResponseValid } from "../../modules/ai/graph/domain/services/response-validator.service.js";
+import type { GraphError, GraphState, IntentType } from "../../modules/ai/graph/domain/types/graph-state.js";
+import type { Tool } from "../../modules/ai/tools/domain/entities/tool.entity.js";
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Internal LangGraph state schema. Superset of the public GraphState contract
+ * — `toolCandidates` is scratch space for the tool-search -> tool-selection
+ * handoff and is never exposed by `run()`.
+ */
+const WorkflowAnnotation = Annotation.Root({
+  userMessage: Annotation<string>,
+  companyId: Annotation<string>,
+  applicationId: Annotation<string>,
+  userId: Annotation<string>,
+
+  intent: Annotation<IntentType | null>({ reducer: (_left, right) => right, default: () => null }),
+  toolCandidates: Annotation<Tool[]>({ reducer: (_left, right) => right, default: () => [] }),
+  selectedTools: Annotation<Tool[]>({ reducer: (_left, right) => right, default: () => [] }),
+
+  toolParameters: Annotation<Record<string, unknown>>({ reducer: (_left, right) => right, default: () => ({}) }),
+  missingParameters: Annotation<string[]>({ reducer: (_left, right) => right, default: () => [] }),
+
+  finalResponse: Annotation<string | null>({ reducer: (_left, right) => right, default: () => null }),
+
+  retryCount: Annotation<number>({ reducer: (_left, right) => right, default: () => 0 }),
+  errors: Annotation<GraphError[]>({ reducer: (left, right) => left.concat(right), default: () => [] })
+});
+
+type InternalState = typeof WorkflowAnnotation.State;
+
+/** A node upstream already produced a terminal fallback response — stop routing further. */
+const hasEarlyExit = (state: InternalState): boolean => state.finalResponse !== null;
+
+const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) => {
+  const intentAnalysisNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    try {
+      const intent = await languageModel.analyzeIntent({ userMessage: state.userMessage });
+
+      return { intent };
+    } catch (error) {
+      return {
+        finalResponse: FALLBACK_RESPONSE_MESSAGE,
+        errors: [{ step: "intentAnalysis", message: errorMessage(error) }]
+      };
+    }
+  };
+
+  /**
+   * Tool Registry lookup (Milestone 10, keyword search — not the hybrid
+   * keyword+vector search the architecture reserves for a later milestone).
+   * Falls back to the application's full tool set when the keyword narrows to
+   * nothing, so OpenAI Tool Selection still has candidates to reason over.
+   */
+  const toolSearchNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    try {
+      const keyword = state.userMessage.trim();
+      const narrowed = keyword ? await toolSearch.execute(state.applicationId, { keyword }) : [];
+      const candidates = narrowed.length > 0 ? narrowed : await toolSearch.execute(state.applicationId, {});
+
+      return { toolCandidates: candidates };
+    } catch (error) {
+      return {
+        finalResponse: FALLBACK_RESPONSE_MESSAGE,
+        errors: [{ step: "toolSearch", message: errorMessage(error) }]
+      };
+    }
+  };
+
+  const toolSelectionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    try {
+      const candidates: ToolCandidateSummary[] = state.toolCandidates.map((tool) => ({
+        toolId: tool.toolId,
+        toolName: tool.toolName,
+        description: tool.description,
+        keywords: tool.keywords
+      }));
+
+      const selectedToolId = await languageModel.selectTool({ userMessage: state.userMessage, candidates });
+      const selectedTool = selectedToolId ? (state.toolCandidates.find((tool) => tool.toolId === selectedToolId) ?? null) : null;
+
+      return { selectedTools: selectedTool ? [selectedTool] : [] };
+    } catch (error) {
+      return {
+        finalResponse: FALLBACK_RESPONSE_MESSAGE,
+        errors: [{ step: "toolSelection", message: errorMessage(error) }]
+      };
+    }
+  };
+
+  const parameterExtractionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    const tool = state.selectedTools[0];
+
+    if (!tool) {
+      return {};
+    }
+
+    try {
+      const toolParameters = await languageModel.extractParameters({ userMessage: state.userMessage, parameters: tool.parameters });
+
+      return { toolParameters };
+    } catch (error) {
+      return {
+        finalResponse: FALLBACK_RESPONSE_MESSAGE,
+        errors: [{ step: "parameterExtraction", message: errorMessage(error) }]
+      };
+    }
+  };
+
+  /** Pure — Chapter 8: "The AI must not guess missing business-critical parameters." */
+  const parameterValidationNode = (state: InternalState): Partial<InternalState> => {
+    const tool = state.selectedTools[0];
+
+    if (!tool) {
+      return {};
+    }
+
+    return { missingParameters: findMissingRequiredParameters(tool.parameters, state.toolParameters) };
+  };
+
+  const responseGenerationNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    try {
+      const finalResponse = await languageModel.generateResponse({
+        userMessage: state.userMessage,
+        intent: state.intent ?? "NO_TOOL",
+        selectedTool: state.selectedTools[0] ?? null,
+        toolParameters: state.toolParameters,
+        missingParameters: state.missingParameters
+      });
+
+      return { finalResponse };
+    } catch (error) {
+      return {
+        finalResponse: FALLBACK_RESPONSE_MESSAGE,
+        errors: [{ step: "responseGeneration", message: errorMessage(error) }]
+      };
+    }
+  };
+
+  /** Pure — Chapter 8: "Do not use another LLM call merely for this lightweight validation." */
+  const incrementRetryNode = (state: InternalState): Partial<InternalState> => ({
+    retryCount: state.retryCount + 1,
+    errors: [{ step: "responseValidation", message: "Generated response failed validation; retrying." }]
+  });
+
+  const fallbackResponseNode = (): Partial<InternalState> => ({
+    finalResponse: FALLBACK_RESPONSE_MESSAGE,
+    errors: [{ step: "responseValidation", message: "Generated response failed validation after max retries." }]
+  });
+
+  const intentRouter = (state: InternalState): "end" | "toolSearch" | "respond" => {
+    if (hasEarlyExit(state)) return "end";
+
+    return state.intent === "SINGLE_TOOL" ? "toolSearch" : "respond";
+  };
+
+  const toolSearchRouter = (state: InternalState): "end" | "select" | "respond" => {
+    if (hasEarlyExit(state)) return "end";
+
+    return state.toolCandidates.length > 0 ? "select" : "respond";
+  };
+
+  const toolSelectionRouter = (state: InternalState): "end" | "extract" | "respond" => {
+    if (hasEarlyExit(state)) return "end";
+
+    return state.selectedTools.length > 0 ? "extract" : "respond";
+  };
+
+  const extractionRouter = (state: InternalState): "end" | "validate" => (hasEarlyExit(state) ? "end" : "validate");
+
+  /** No infinite loops (Chapter 8 rule): bounded by MAX_RESPONSE_RETRIES. */
+  const responseRouter = (state: InternalState): "end" | "retry" | "giveUp" => {
+    if (isFinalResponseValid(state.finalResponse, state.selectedTools)) return "end";
+
+    return state.retryCount < MAX_RESPONSE_RETRIES ? "retry" : "giveUp";
+  };
+
+  return new StateGraph(WorkflowAnnotation)
+    .addNode("intentAnalysis", intentAnalysisNode)
+    .addNode("toolSearch", toolSearchNode)
+    .addNode("toolSelection", toolSelectionNode)
+    .addNode("parameterExtraction", parameterExtractionNode)
+    .addNode("parameterValidation", parameterValidationNode)
+    .addNode("responseGeneration", responseGenerationNode)
+    .addNode("incrementRetry", incrementRetryNode)
+    .addNode("fallbackResponse", fallbackResponseNode)
+    .addEdge(START, "intentAnalysis")
+    .addConditionalEdges("intentAnalysis", intentRouter, { end: END, toolSearch: "toolSearch", respond: "responseGeneration" })
+    .addConditionalEdges("toolSearch", toolSearchRouter, { end: END, select: "toolSelection", respond: "responseGeneration" })
+    .addConditionalEdges("toolSelection", toolSelectionRouter, { end: END, extract: "parameterExtraction", respond: "responseGeneration" })
+    .addConditionalEdges("parameterExtraction", extractionRouter, { end: END, validate: "parameterValidation" })
+    .addEdge("parameterValidation", "responseGeneration")
+    .addConditionalEdges("responseGeneration", responseRouter, { end: END, retry: "incrementRetry", giveUp: "fallbackResponse" })
+    .addEdge("incrementRetry", "responseGeneration")
+    .addEdge("fallbackResponse", END)
+    .compile();
+};
+
+type CompiledWorkflowGraph = ReturnType<typeof buildGraph>;
+
+/**
+ * Implements AiWorkflowPort using the real `@langchain/langgraph` engine —
+ * kept entirely in infrastructure per Chapter 10 (use cases must not directly
+ * depend on LangGraph).
+ */
+export class LangGraphAiWorkflow implements AiWorkflowPort {
+  private readonly compiledGraph: CompiledWorkflowGraph;
+
+  public constructor(languageModel: AiLanguageModel, toolSearch: ToolSearchPort) {
+    this.compiledGraph = buildGraph(languageModel, toolSearch);
+  }
+
+  public async run(input: AiWorkflowInput): Promise<GraphState> {
+    const initialState: InternalState = {
+      userMessage: input.userMessage,
+      companyId: input.companyId,
+      applicationId: input.applicationId,
+      userId: input.userId,
+      intent: null,
+      toolCandidates: [],
+      selectedTools: [],
+      toolParameters: {},
+      missingParameters: [],
+      finalResponse: null,
+      retryCount: 0,
+      errors: []
+    };
+
+    const result = await this.compiledGraph.invoke(initialState);
+
+    return {
+      userMessage: result.userMessage,
+      companyId: result.companyId,
+      applicationId: result.applicationId,
+      userId: result.userId,
+      intent: result.intent,
+      selectedTools: result.selectedTools,
+      toolParameters: result.toolParameters,
+      missingParameters: result.missingParameters,
+      finalResponse: result.finalResponse,
+      retryCount: result.retryCount,
+      errors: result.errors
+    };
+  }
+}

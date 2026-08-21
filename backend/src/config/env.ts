@@ -21,7 +21,9 @@ const environmentSchema = z.object({
     .url("REDIS_URL must be a valid Redis URL")
     .refine((value) => ["redis:", "rediss:"].includes(new URL(value).protocol), {
       message: "REDIS_URL must use redis:// or rediss://"
-    })
+    }),
+  OPENAI_API_KEY: z.string().trim().min(1, "OPENAI_API_KEY is required"),
+  OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini")
 });
 
 const parsedEnvironment = environmentSchema.safeParse(process.env);

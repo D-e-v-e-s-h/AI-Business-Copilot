@@ -1,0 +1,45 @@
+import type { OpenApiParameter, Tool } from "../../../tools/domain/entities/tool.entity.js";
+import type { IntentType } from "../types/graph-state.js";
+
+export type IntentAnalysisResult = Extract<IntentType, "NO_TOOL" | "SINGLE_TOOL">;
+
+export type ToolCandidateSummary = {
+  toolId: string;
+  toolName: string;
+  description: string;
+  keywords: string[];
+};
+
+export type ParameterExtractionInput = {
+  userMessage: string;
+  parameters: OpenApiParameter[];
+};
+
+export type ResponseGenerationInput = {
+  userMessage: string;
+  intent: IntentType;
+  selectedTool: Tool | null;
+  toolParameters: Record<string, unknown>;
+  missingParameters: string[];
+};
+
+/**
+ * The OpenAI abstraction the LangGraph workflow reasons through (Chapter 8:
+ * Intent Analysis, OpenAI Tool Selection, Parameter Extraction, OpenAI Response
+ * Generation). Domain/use-case code depends only on this interface — never on
+ * the `openai` package directly (Milestone 11 rule 7).
+ *
+ * Response Validation deliberately has no method here: Chapter 8 says "Do not
+ * use another LLM call merely for this lightweight validation" — it is pure
+ * domain logic instead (see response-validator.service.ts).
+ */
+export interface AiLanguageModel {
+  analyzeIntent(input: { userMessage: string }): Promise<IntentAnalysisResult>;
+
+  /** Returns the selected candidate's toolId, or null when none of them fit. */
+  selectTool(input: { userMessage: string; candidates: ToolCandidateSummary[] }): Promise<string | null>;
+
+  extractParameters(input: ParameterExtractionInput): Promise<Record<string, unknown>>;
+
+  generateResponse(input: ResponseGenerationInput): Promise<string>;
+}
