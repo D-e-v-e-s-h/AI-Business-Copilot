@@ -1,13 +1,19 @@
 import { env } from "../../config/env.js";
 import { HttpConnectionTester } from "../../infrastructure/api-client/http-connection-tester.js";
+import { HttpSwaggerFetcher } from "../../infrastructure/api-client/http-swagger-fetcher.js";
 import { AesGcmCredentialsCipher } from "../../infrastructure/crypto/credentials-cipher.js";
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreIntegrationRepository } from "../../infrastructure/firestore/repository/integration.repository.js";
+import { redis } from "../../infrastructure/redis/client.js";
+import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
 import type { IntegrationRepository } from "./domain/repository/integration.repository.js";
+import type { SwaggerFetcher } from "./domain/repository/swagger-fetcher.js";
+import type { ToolCacheRepository } from "./domain/repository/tool-cache.repository.js";
 import { ActivateIntegrationUseCase } from "./usecase/activate-integration.usecase.js";
 import { CreateIntegrationUseCase } from "./usecase/create-integration.usecase.js";
 import { DeactivateIntegrationUseCase } from "./usecase/deactivate-integration.usecase.js";
+import { GenerateToolsUseCase } from "./usecase/generate-tools.usecase.js";
 import { GetIntegrationStatusUseCase } from "./usecase/get-integration-status.usecase.js";
 import { GetIntegrationUseCase } from "./usecase/get-integration.usecase.js";
 import { ListIntegrationsUseCase } from "./usecase/list-integrations.usecase.js";
@@ -16,6 +22,8 @@ import { UpdateIntegrationUseCase } from "./usecase/update-integration.usecase.j
 
 let integrationRepository: IntegrationRepository | undefined;
 let connectionTester: ConnectionTester | undefined;
+let swaggerFetcher: SwaggerFetcher | undefined;
+let toolCacheRepository: ToolCacheRepository | undefined;
 
 /**
  * Lazily-built composition root, deliberately not constructed at module import
@@ -43,6 +51,18 @@ const getConnectionTester = (): ConnectionTester => {
   return connectionTester;
 };
 
+const getSwaggerFetcher = (): SwaggerFetcher => {
+  swaggerFetcher ??= new HttpSwaggerFetcher();
+
+  return swaggerFetcher;
+};
+
+const getToolCacheRepository = (): ToolCacheRepository => {
+  toolCacheRepository ??= new RedisToolCacheRepository(redis);
+
+  return toolCacheRepository;
+};
+
 export const getCreateIntegrationUseCase = (): CreateIntegrationUseCase =>
   new CreateIntegrationUseCase(getIntegrationRepository());
 
@@ -65,3 +85,6 @@ export const getGetIntegrationStatusUseCase = (): GetIntegrationStatusUseCase =>
 
 export const getTestConnectionUseCase = (): TestConnectionUseCase =>
   new TestConnectionUseCase(getIntegrationRepository(), getConnectionTester());
+
+export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
+  new GenerateToolsUseCase(getIntegrationRepository(), getSwaggerFetcher(), getToolCacheRepository());

@@ -7,6 +7,7 @@ import {
   activateIntegrationController,
   createIntegrationController,
   deactivateIntegrationController,
+  generateToolsController,
   getIntegrationController,
   getIntegrationStatusController,
   listIntegrationsController,
@@ -81,4 +82,11 @@ integrationRoutes.post(
   requirePermission("integration:test-connection"),
   validateRequest({ params: integrationIdParamsSchema }),
   testConnectionController()
+);
+
+integrationRoutes.post(
+  "/:integrationId/generate-tools",
+  requirePermission("integration:generate-tools"),
+  validateRequest({ params: integrationIdParamsSchema }),
+  generateToolsController()
 );

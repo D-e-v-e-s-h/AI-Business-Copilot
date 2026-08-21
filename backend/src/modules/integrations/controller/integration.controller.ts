@@ -3,6 +3,7 @@ import type { Request, RequestHandler } from "express";
 import type { AuthenticatedUser } from "../../../shared/middleware/auth.middleware.js";
 import type { CreateIntegrationRequest } from "../dto/create-integration.request.js";
 import { parseCredentials } from "../dto/credentials.schema.js";
+import { toGenerateToolsResponse } from "../dto/generate-tools.response.js";
 import type { IntegrationIdParams } from "../dto/integration-id.params.js";
 import { toIntegrationResponse } from "../dto/integration.response.js";
 import { toIntegrationStatusResponse } from "../dto/integration-status.response.js";
@@ -12,6 +13,7 @@ import type { UpdateIntegrationRequest } from "../dto/update-integration.request
 import type { ActivateIntegrationUseCase } from "../usecase/activate-integration.usecase.js";
 import type { CreateIntegrationUseCase } from "../usecase/create-integration.usecase.js";
 import type { DeactivateIntegrationUseCase } from "../usecase/deactivate-integration.usecase.js";
+import type { GenerateToolsUseCase } from "../usecase/generate-tools.usecase.js";
 import type { GetIntegrationStatusUseCase } from "../usecase/get-integration-status.usecase.js";
 import type { GetIntegrationUseCase } from "../usecase/get-integration.usecase.js";
 import type { ListIntegrationsUseCase } from "../usecase/list-integrations.usecase.js";
@@ -170,5 +172,20 @@ export const testConnectionController = (testConnection?: Pick<TestConnectionUse
       success: true,
       message: result.success ? "Connection verified successfully" : "Connection test failed",
       data: toTestConnectionResponse(result)
+    });
+  };
+
+export const generateToolsController = (generateTools?: Pick<GenerateToolsUseCase, "execute">): RequestHandler =>
+  async (request, response) => {
+    const useCase = generateTools ?? (await import("../index.js")).getGenerateToolsUseCase();
+    const params = request.validated.params as IntegrationIdParams;
+    const user = currentUser(request);
+
+    const result = await useCase.execute(user.companyId, params.integrationId);
+
+    response.status(200).json({
+      success: true,
+      message: "Tools generated successfully",
+      data: toGenerateToolsResponse(result)
     });
   };
