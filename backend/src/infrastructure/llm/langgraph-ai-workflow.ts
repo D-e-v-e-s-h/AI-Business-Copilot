@@ -3,11 +3,12 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { FALLBACK_RESPONSE_MESSAGE, MAX_RESPONSE_RETRIES } from "../../modules/ai/graph/domain/constants/workflow.constants.js";
 import type { AiLanguageModel, ToolCandidateSummary } from "../../modules/ai/graph/domain/ports/language-model.js";
 import type { AiWorkflowInput, AiWorkflowPort } from "../../modules/ai/graph/domain/ports/ai-workflow.js";
+import type { ToolExecutionPort } from "../../modules/ai/graph/domain/ports/tool-execution.js";
 import type { ToolSearchPort } from "../../modules/ai/graph/domain/ports/tool-search.js";
-import { findMissingRequiredParameters } from "../../modules/ai/graph/domain/services/parameter-validator.service.js";
 import { isFinalResponseValid } from "../../modules/ai/graph/domain/services/response-validator.service.js";
 import type { GraphError, GraphState, IntentType } from "../../modules/ai/graph/domain/types/graph-state.js";
 import type { Tool } from "../../modules/ai/tools/domain/entities/tool.entity.js";
+import { findMissingRequiredParameters } from "../../modules/ai/tools/domain/services/required-parameter.service.js";
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -29,6 +30,9 @@ const WorkflowAnnotation = Annotation.Root({
   toolParameters: Annotation<Record<string, unknown>>({ reducer: (_left, right) => right, default: () => ({}) }),
   missingParameters: Annotation<string[]>({ reducer: (_left, right) => right, default: () => [] }),
 
+  toolResults: Annotation<unknown>({ reducer: (_left, right) => right, default: () => null }),
+  toolExecutionFailed: Annotation<boolean>({ reducer: (_left, right) => right, default: () => false }),
+
   finalResponse: Annotation<string | null>({ reducer: (_left, right) => right, default: () => null }),
 
   retryCount: Annotation<number>({ reducer: (_left, right) => right, default: () => 0 }),
@@ -40,7 +44,7 @@ type InternalState = typeof WorkflowAnnotation.State;
 /** A node upstream already produced a terminal fallback response — stop routing further. */
 const hasEarlyExit = (state: InternalState): boolean => state.finalResponse !== null;
 
-const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) => {
+const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, toolExecution: ToolExecutionPort) => {
   const intentAnalysisNode = async (state: InternalState): Promise<Partial<InternalState>> => {
     try {
       const intent = await languageModel.analyzeIntent({ userMessage: state.userMessage });
@@ -126,6 +130,45 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) 
     return { missingParameters: findMissingRequiredParameters(tool.parameters, state.toolParameters) };
   };
 
+  /**
+   * The Excalidraw "API Client -> Main Application API -> Error Handling"
+   * branch, reached only once required parameters are present. Chapter 8's
+   * error policy (stop on 400/401/403/404, bounded retry on
+   * 429/500/502/503/504) lives inside the executor; a failure here is recorded
+   * and handed to response generation rather than aborting the graph, so the
+   * user still gets an answer.
+   */
+  const toolExecutionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+    const tool = state.selectedTools[0];
+
+    if (!tool) {
+      return {};
+    }
+
+    try {
+      const result = await toolExecution.execute({
+        companyId: state.companyId,
+        applicationId: state.applicationId,
+        toolId: tool.toolId,
+        parameters: state.toolParameters
+      });
+
+      return result.success
+        ? { toolResults: result.data, toolExecutionFailed: false }
+        : {
+            toolResults: null,
+            toolExecutionFailed: true,
+            errors: [{ step: "toolExecution", message: result.message }]
+          };
+    } catch (error) {
+      return {
+        toolResults: null,
+        toolExecutionFailed: true,
+        errors: [{ step: "toolExecution", message: errorMessage(error) }]
+      };
+    }
+  };
+
   const responseGenerationNode = async (state: InternalState): Promise<Partial<InternalState>> => {
     try {
       const finalResponse = await languageModel.generateResponse({
@@ -133,7 +176,9 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) 
         intent: state.intent ?? "NO_TOOL",
         selectedTool: state.selectedTools[0] ?? null,
         toolParameters: state.toolParameters,
-        missingParameters: state.missingParameters
+        missingParameters: state.missingParameters,
+        toolResults: state.toolResults,
+        toolExecutionFailed: state.toolExecutionFailed
       });
 
       return { finalResponse };
@@ -176,6 +221,15 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) 
 
   const extractionRouter = (state: InternalState): "end" | "validate" => (hasEarlyExit(state) ? "end" : "validate");
 
+  /**
+   * Excalidraw "Parameter Validation -> Missing | Valid": missing required
+   * parameters go straight to Ask User (response generation) and the tool is
+   * never executed — Chapter 8: "The AI must not guess missing
+   * business-critical parameters."
+   */
+  const validationRouter = (state: InternalState): "execute" | "respond" =>
+    state.selectedTools.length > 0 && state.missingParameters.length === 0 ? "execute" : "respond";
+
   /** No infinite loops (Chapter 8 rule): bounded by MAX_RESPONSE_RETRIES. */
   const responseRouter = (state: InternalState): "end" | "retry" | "giveUp" => {
     if (isFinalResponseValid(state.finalResponse, state.selectedTools)) return "end";
@@ -189,6 +243,7 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) 
     .addNode("toolSelection", toolSelectionNode)
     .addNode("parameterExtraction", parameterExtractionNode)
     .addNode("parameterValidation", parameterValidationNode)
+    .addNode("toolExecution", toolExecutionNode)
     .addNode("responseGeneration", responseGenerationNode)
     .addNode("incrementRetry", incrementRetryNode)
     .addNode("fallbackResponse", fallbackResponseNode)
@@ -197,7 +252,8 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort) 
     .addConditionalEdges("toolSearch", toolSearchRouter, { end: END, select: "toolSelection", respond: "responseGeneration" })
     .addConditionalEdges("toolSelection", toolSelectionRouter, { end: END, extract: "parameterExtraction", respond: "responseGeneration" })
     .addConditionalEdges("parameterExtraction", extractionRouter, { end: END, validate: "parameterValidation" })
-    .addEdge("parameterValidation", "responseGeneration")
+    .addConditionalEdges("parameterValidation", validationRouter, { execute: "toolExecution", respond: "responseGeneration" })
+    .addEdge("toolExecution", "responseGeneration")
     .addConditionalEdges("responseGeneration", responseRouter, { end: END, retry: "incrementRetry", giveUp: "fallbackResponse" })
     .addEdge("incrementRetry", "responseGeneration")
     .addEdge("fallbackResponse", END)
@@ -214,8 +270,8 @@ type CompiledWorkflowGraph = ReturnType<typeof buildGraph>;
 export class LangGraphAiWorkflow implements AiWorkflowPort {
   private readonly compiledGraph: CompiledWorkflowGraph;
 
-  public constructor(languageModel: AiLanguageModel, toolSearch: ToolSearchPort) {
-    this.compiledGraph = buildGraph(languageModel, toolSearch);
+  public constructor(languageModel: AiLanguageModel, toolSearch: ToolSearchPort, toolExecution: ToolExecutionPort) {
+    this.compiledGraph = buildGraph(languageModel, toolSearch, toolExecution);
   }
 
   public async run(input: AiWorkflowInput): Promise<GraphState> {
@@ -229,6 +285,8 @@ export class LangGraphAiWorkflow implements AiWorkflowPort {
       selectedTools: [],
       toolParameters: {},
       missingParameters: [],
+      toolResults: null,
+      toolExecutionFailed: false,
       finalResponse: null,
       retryCount: 0,
       errors: []
@@ -245,6 +303,8 @@ export class LangGraphAiWorkflow implements AiWorkflowPort {
       selectedTools: result.selectedTools,
       toolParameters: result.toolParameters,
       missingParameters: result.missingParameters,
+      toolResults: result.toolResults,
+      toolExecutionFailed: result.toolExecutionFailed,
       finalResponse: result.finalResponse,
       retryCount: result.retryCount,
       errors: result.errors

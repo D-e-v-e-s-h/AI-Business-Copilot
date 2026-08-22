@@ -1,6 +1,10 @@
+import { HttpToolExecutor } from "../../../infrastructure/api-client/http-tool-executor.js";
 import { redis } from "../../../infrastructure/redis/client.js";
 import { RedisToolRegistryRepository } from "../../../infrastructure/redis/tool-registry.repository.js";
+import { getGetIntegrationUseCase } from "../../integrations/index.js";
+import type { ToolExecutorPort } from "./domain/ports/tool-executor.js";
 import type { ToolRegistryRepository } from "./domain/repository/tool-registry.repository.js";
+import { ExecuteToolUseCase } from "./usecase/execute-tool.usecase.js";
 import { GetToolByIdUseCase } from "./usecase/get-tool-by-id.usecase.js";
 import { ListToolsForApplicationUseCase } from "./usecase/list-tools-for-application.usecase.js";
 import { RegisterToolsUseCase } from "./usecase/register-tools.usecase.js";
@@ -8,6 +12,7 @@ import { RemoveToolsForApplicationUseCase } from "./usecase/remove-tools-for-app
 import { SearchToolsUseCase } from "./usecase/search-tools.usecase.js";
 
 let toolRegistryRepository: ToolRegistryRepository | undefined;
+let toolExecutor: ToolExecutorPort | undefined;
 
 /**
  * Lazily-built composition root, deliberately not constructed at module import
@@ -32,3 +37,18 @@ export const getSearchToolsUseCase = (): SearchToolsUseCase => new SearchToolsUs
 
 export const getRemoveToolsForApplicationUseCase = (): RemoveToolsForApplicationUseCase =>
   new RemoveToolsForApplicationUseCase(getToolRegistryRepository());
+
+const getToolExecutor = (): ToolExecutorPort => {
+  toolExecutor ??= new HttpToolExecutor();
+
+  return toolExecutor;
+};
+
+/**
+ * Tool execution is internal (no REST route, no dedicated AI permission) and
+ * deliberately exposed from this module rather than from `ai/graph`, so the
+ * future Reports module can reuse it without depending on LangGraph.
+ * `GetIntegrationUseCase` supplies the tenant-scoped Integration lookup.
+ */
+export const getExecuteToolUseCase = (): ExecuteToolUseCase =>
+  new ExecuteToolUseCase(getToolRegistryRepository(), getGetIntegrationUseCase(), getToolExecutor());

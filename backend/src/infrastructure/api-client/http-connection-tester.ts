@@ -3,29 +3,19 @@ import type {
   ConnectionTestResult,
   ConnectionTestTarget
 } from "../../modules/integrations/domain/repository/connection-tester.js";
+import { buildAuthenticationHeaders } from "../../modules/integrations/domain/services/integration-authentication.service.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
 /**
- * Injects the auth header appropriate for BEARER/API_KEY credentials. OAUTH2 token
- * exchange (POST to tokenUrl to obtain an access token) is out of scope for this
- * basic connection check — later milestones own Swagger/tool execution concerns.
+ * Injects the auth header appropriate for BEARER/API_KEY credentials via the
+ * shared domain helper (also used by tool execution), so both outbound paths
+ * apply credentials identically. OAUTH2 token exchange (POST to tokenUrl to
+ * obtain an access token) is not defined by the architecture and therefore
+ * still contributes no headers here.
  */
-const buildAuthHeaders = (target: ConnectionTestTarget): Record<string, string> => {
-  if (!target.credentials) {
-    return {};
-  }
-
-  if (target.authenticationType === "BEARER" && "bearerToken" in target.credentials) {
-    return { Authorization: `Bearer ${target.credentials.bearerToken}` };
-  }
-
-  if (target.authenticationType === "API_KEY" && "apiKey" in target.credentials) {
-    return { [target.credentials.headerName]: target.credentials.apiKey };
-  }
-
-  return {};
-};
+const buildAuthHeaders = (target: ConnectionTestTarget): Record<string, string> =>
+  buildAuthenticationHeaders(target.authenticationType, target.credentials);
 
 export class HttpConnectionTester implements ConnectionTester {
   public async test(target: ConnectionTestTarget): Promise<ConnectionTestResult> {

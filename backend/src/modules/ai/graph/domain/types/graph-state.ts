@@ -15,12 +15,10 @@ export type GraphError = {
 
 /**
  * Temporary per-request workflow state (Chapter 8 "GraphState" / Excalidraw
- * "Graph State"), trimmed to what this milestone actually uses. conversationId
+ * "Graph State"), trimmed to what the workflow actually uses. conversationId
  * and conversationContext are intentionally omitted: conversation persistence
- * belongs to the future Chat module and no Conversation/Message entity exists
- * yet. toolResults is intentionally omitted: this milestone selects and binds
- * a tool with extracted parameters but does not execute it against the Main
- * Application API (later-milestone work).
+ * belongs to a future Conversation/Message module and no such entity exists
+ * yet.
  */
 export type GraphState = {
   userMessage: string;
@@ -33,6 +31,14 @@ export type GraphState = {
 
   toolParameters: Record<string, unknown>;
   missingParameters: string[];
+
+  /**
+   * The Main Application API response body from the executed tool — null when
+   * no tool ran (NO_TOOL, no tool selected, missing required parameters) or
+   * when the call failed (see `toolExecutionFailed`).
+   */
+  toolResults: unknown;
+  toolExecutionFailed: boolean;
 
   finalResponse: string | null;
 

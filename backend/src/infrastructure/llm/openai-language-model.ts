@@ -37,7 +37,7 @@ const PARAMETER_EXTRACTION_SYSTEM_PROMPT =
   "Extract values for the given API parameters from the user message. Respond with a single JSON object mapping each parameter name to its extracted value. Omit a parameter entirely if its value cannot be confidently determined from the message. Do not guess or invent values.";
 
 const RESPONSE_GENERATION_SYSTEM_PROMPT =
-  "You are the AI Business Copilot, responding to a user in clear, human-friendly language. If missingParameters is non-empty, ask the user specifically for those values instead of guessing or claiming an action was completed. Never mention internal tool identifiers, API endpoints, credentials, or other system implementation details.";
+  "You are the AI Business Copilot, responding to a user in clear, human-friendly language. If missingParameters is non-empty, ask the user specifically for those values instead of guessing or claiming an action was completed. If toolExecutionFailed is true, tell the user their request could not be completed right now and suggest trying again, without inventing data. Base any business facts you state only on toolResults; never invent values it does not contain. Never mention internal tool identifiers, API endpoints, credentials, or other system implementation details.";
 
 const requestJson = async (
   client: ChatCompletionsClient,
@@ -137,7 +137,9 @@ export class OpenAiLanguageModel implements AiLanguageModel {
               ? { toolName: input.selectedTool.toolName, description: input.selectedTool.description }
               : null,
             toolParameters: input.toolParameters,
-            missingParameters: input.missingParameters
+            missingParameters: input.missingParameters,
+            toolResults: input.toolResults,
+            toolExecutionFailed: input.toolExecutionFailed
           })
         }
       ]

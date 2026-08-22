@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { OpenApiParameter } from "../src/modules/ai/tools/domain/entities/tool.entity.js";
-import { findMissingRequiredParameters } from "../src/modules/ai/graph/domain/services/parameter-validator.service.js";
+import { findMissingRequiredParameters } from "../src/modules/ai/tools/domain/services/required-parameter.service.js";
 
 const parameters: OpenApiParameter[] = [
   { name: "sku", in: "path", required: true, type: "string" },

@@ -10,10 +10,13 @@ import type {
   ResponseGenerationInput,
   ToolCandidateSummary
 } from "../src/modules/ai/graph/domain/ports/language-model.js";
+import type { ToolExecutionPort } from "../src/modules/ai/graph/domain/ports/tool-execution.js";
 import type { ToolSearchPort } from "../src/modules/ai/graph/domain/ports/tool-search.js";
 import type { AiWorkflowInput } from "../src/modules/ai/graph/domain/ports/ai-workflow.js";
 import type { Tool } from "../src/modules/ai/tools/domain/entities/tool.entity.js";
+import type { ToolExecutionResult } from "../src/modules/ai/tools/domain/ports/tool-executor.js";
 import type { ToolSearchFilter } from "../src/modules/ai/tools/domain/repository/tool-registry.repository.js";
+import type { ExecuteToolInput } from "../src/modules/ai/tools/usecase/execute-tool.usecase.js";
 
 const baseInput: AiWorkflowInput = {
   userMessage: "What is my order status?",
@@ -67,13 +70,27 @@ const fakeToolSearch = (tools: Tool[]): ToolSearchPort & { calls: Array<{ applic
   };
 };
 
+const fakeToolExecution = (
+  result: ToolExecutionResult = { success: true, statusCode: 200, data: { items: [] }, attempts: 1 }
+): ToolExecutionPort & { calls: ExecuteToolInput[] } => {
+  const calls: ExecuteToolInput[] = [];
+
+  return {
+    calls,
+    execute: async (input) => {
+      calls.push(input);
+      return result;
+    }
+  };
+};
+
 test("NO_TOOL intent skips tool search entirely and returns the generated response", async () => {
   const languageModel = fakeLanguageModel({
     analyzeIntent: async () => "NO_TOOL",
     generateResponse: async () => "General answer, no tool needed."
   });
   const toolSearch = fakeToolSearch([tool]);
-  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch);
+  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch, fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -84,7 +101,7 @@ test("NO_TOOL intent skips tool search entirely and returns the generated respon
   assert.equal(toolSearch.calls.length, 0);
 });
 
-test("SINGLE_TOOL happy path: searches the Tool Registry, selects, extracts params, and binds the tool", async () => {
+test("SINGLE_TOOL happy path: searches the Tool Registry, selects, extracts params, executes the tool, and populates toolResults", async () => {
   const languageModel = fakeLanguageModel({
     analyzeIntent: async () => "SINGLE_TOOL",
     selectTool: async (input) => {
@@ -99,11 +116,19 @@ test("SINGLE_TOOL happy path: searches the Tool Registry, selects, extracts para
     generateResponse: async (input) => {
       assert.equal(input.selectedTool?.toolId, "tool-1");
       assert.deepEqual(input.missingParameters, []);
+      assert.deepEqual(input.toolResults, { items: [{ sku: "ABC-123", quantity: 4 }] });
+      assert.equal(input.toolExecutionFailed, false);
       return "Here is the stock information you asked for.";
     }
   });
   const toolSearch = fakeToolSearch([tool]);
-  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch);
+  const toolExecution = fakeToolExecution({
+    success: true,
+    statusCode: 200,
+    data: { items: [{ sku: "ABC-123", quantity: 4 }] },
+    attempts: 1
+  });
+  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch, toolExecution);
 
   const result = await workflow.run({ ...baseInput, userMessage: "check stock for ABC-123" });
 
@@ -111,8 +136,14 @@ test("SINGLE_TOOL happy path: searches the Tool Registry, selects, extracts para
   assert.deepEqual(result.selectedTools, [tool]);
   assert.deepEqual(result.toolParameters, { sku: "ABC-123" });
   assert.deepEqual(result.missingParameters, []);
+  assert.deepEqual(result.toolResults, { items: [{ sku: "ABC-123", quantity: 4 }] });
+  assert.equal(result.toolExecutionFailed, false);
   assert.equal(result.finalResponse, "Here is the stock information you asked for.");
   assert.equal(result.errors.length, 0);
+
+  assert.deepEqual(toolExecution.calls, [
+    { companyId: "company-1", applicationId: "app-1", toolId: "tool-1", parameters: { sku: "ABC-123" } }
+  ]);
 });
 
 test("does not guess a missing required parameter — asks instead of executing", async () => {
@@ -125,13 +156,78 @@ test("does not guess a missing required parameter — asks instead of executing"
       return "Which SKU would you like me to check?";
     }
   });
-  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]));
+  const toolExecution = fakeToolExecution();
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]), toolExecution);
 
   const result = await workflow.run(baseInput);
 
   assert.deepEqual(result.missingParameters, ["sku"]);
   assert.deepEqual(result.toolParameters, {});
   assert.equal(result.finalResponse, "Which SKU would you like me to check?");
+  assert.equal(toolExecution.calls.length, 0);
+  assert.equal(result.toolResults, null);
+});
+
+test("a failed tool execution still answers the user, flagged as failed and with no results", async () => {
+  const languageModel = fakeLanguageModel({
+    analyzeIntent: async () => "SINGLE_TOOL",
+    selectTool: async () => "tool-1",
+    extractParameters: async () => ({ sku: "ABC-123" }),
+    generateResponse: async (input) => {
+      assert.equal(input.toolExecutionFailed, true);
+      assert.equal(input.toolResults, null);
+      return "I couldn't retrieve that information right now — please try again shortly.";
+    }
+  });
+  const toolExecution = fakeToolExecution({
+    success: false,
+    statusCode: 503,
+    message: "The application API responded with HTTP 503.",
+    attempts: 3
+  });
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]), toolExecution);
+
+  const result = await workflow.run(baseInput);
+
+  assert.equal(result.toolExecutionFailed, true);
+  assert.equal(result.toolResults, null);
+  assert.equal(result.finalResponse, "I couldn't retrieve that information right now — please try again shortly.");
+  assert.ok(result.errors.some((error) => error.step === "toolExecution"));
+});
+
+test("an unexpected tool-executor exception is contained and does not abort the workflow", async () => {
+  const languageModel = fakeLanguageModel({
+    analyzeIntent: async () => "SINGLE_TOOL",
+    selectTool: async () => "tool-1",
+    extractParameters: async () => ({ sku: "ABC-123" }),
+    generateResponse: async () => "Something went wrong retrieving that, please try again."
+  });
+  const toolExecution: ToolExecutionPort = {
+    execute: async () => {
+      throw new Error("redis exploded");
+    }
+  };
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]), toolExecution);
+
+  const result = await workflow.run(baseInput);
+
+  assert.equal(result.toolExecutionFailed, true);
+  assert.equal(result.finalResponse, "Something went wrong retrieving that, please try again.");
+  assert.deepEqual(
+    result.errors.map((error) => error.step),
+    ["toolExecution"]
+  );
+});
+
+test("NO_TOOL intent never executes a tool", async () => {
+  const toolExecution = fakeToolExecution();
+  const workflow = new LangGraphAiWorkflow(fakeLanguageModel(), fakeToolSearch([tool]), toolExecution);
+
+  const result = await workflow.run(baseInput);
+
+  assert.equal(toolExecution.calls.length, 0);
+  assert.equal(result.toolResults, null);
+  assert.equal(result.toolExecutionFailed, false);
 });
 
 test("falls back to a toolless response when the Tool Registry has no candidates for the application", async () => {
@@ -143,7 +239,7 @@ test("falls back to a toolless response when the Tool Registry has no candidates
     }
   });
   const toolSearch = fakeToolSearch([]);
-  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch);
+  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch, fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -160,7 +256,7 @@ test("falls back to a toolless response when OpenAI selects none of the candidat
       return "None of the available tools fit that request.";
     }
   });
-  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]));
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]), fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -175,7 +271,7 @@ test("intent analysis failure produces a graceful fallback response without call
     }
   });
   const toolSearch = fakeToolSearch([tool]);
-  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch);
+  const workflow = new LangGraphAiWorkflow(languageModel, toolSearch, fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -194,7 +290,7 @@ test("retries an invalid generated response up to MAX_RESPONSE_RETRIES, then suc
       return attempt < 2 ? "" : "A valid response on the second attempt.";
     }
   });
-  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([]));
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([]), fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -207,7 +303,7 @@ test("gives up after MAX_RESPONSE_RETRIES and returns the safe fallback message"
   const languageModel = fakeLanguageModel({
     generateResponse: async () => "" // always invalid (empty)
   });
-  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([]));
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([]), fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -228,7 +324,7 @@ test("retries when the generated response leaks the selected tool's internal end
       return attempt === 1 ? "I called /products/low-stock to get this." : "You have low stock on a few items.";
     }
   });
-  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]));
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([tool]), fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 
@@ -237,7 +333,7 @@ test("retries when the generated response leaks the selected tool's internal end
 });
 
 test("preserves companyId, applicationId, and userId from the input through to the final state", async () => {
-  const workflow = new LangGraphAiWorkflow(fakeLanguageModel(), fakeToolSearch([]));
+  const workflow = new LangGraphAiWorkflow(fakeLanguageModel(), fakeToolSearch([]), fakeToolExecution());
 
   const result = await workflow.run(baseInput);
 

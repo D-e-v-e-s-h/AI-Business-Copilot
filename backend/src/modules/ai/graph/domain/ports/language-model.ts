@@ -21,6 +21,14 @@ export type ResponseGenerationInput = {
   selectedTool: Tool | null;
   toolParameters: Record<string, unknown>;
   missingParameters: string[];
+  /** Chapter 8 "Final Response Generation": OpenAI receives the tool/API result. */
+  toolResults: unknown;
+  /**
+   * Set when the tool ran but the Main Application API call failed. A boolean
+   * rather than the underlying error, so no internal API/credential detail is
+   * ever sent to OpenAI or leaked into the user-facing answer.
+   */
+  toolExecutionFailed: boolean;
 };
 
 /**

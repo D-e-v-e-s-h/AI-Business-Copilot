@@ -2,7 +2,7 @@ import { env } from "../../../config/env.js";
 import { getOpenAiClient } from "../../../infrastructure/llm/openai-client.js";
 import { LangGraphAiWorkflow } from "../../../infrastructure/llm/langgraph-ai-workflow.js";
 import { OpenAiLanguageModel } from "../../../infrastructure/llm/openai-language-model.js";
-import { getSearchToolsUseCase } from "../tools/index.js";
+import { getExecuteToolUseCase, getSearchToolsUseCase } from "../tools/index.js";
 import type { AiWorkflowPort } from "./domain/ports/ai-workflow.js";
 import { RunAiWorkflowUseCase } from "./usecase/run-ai-workflow.usecase.js";
 
@@ -18,7 +18,8 @@ let workflow: AiWorkflowPort | undefined;
 const getWorkflow = (): AiWorkflowPort => {
   workflow ??= new LangGraphAiWorkflow(
     new OpenAiLanguageModel(getOpenAiClient(), env.OPENAI_MODEL),
-    getSearchToolsUseCase()
+    getSearchToolsUseCase(),
+    getExecuteToolUseCase()
   );
 
   return workflow;

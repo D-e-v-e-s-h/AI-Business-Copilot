@@ -111,11 +111,46 @@ test("generateResponse returns the trimmed text content without requesting JSON 
     intent: "NO_TOOL",
     selectedTool: null,
     toolParameters: {},
-    missingParameters: []
+    missingParameters: [],
+    toolResults: null,
+    toolExecutionFailed: false
   });
 
   assert.equal(result, "You have 3 low-stock products.");
   assert.equal(client.calls[0]!.response_format, undefined);
+});
+
+test("generateResponse passes the executed tool result to OpenAI without leaking the endpoint or credentials", async () => {
+  const client = fakeClient("You have 2 items below minimum stock.");
+  const model = new OpenAiLanguageModel(client, "gpt-4o-mini");
+
+  await model.generateResponse({
+    userMessage: "check stock",
+    intent: "SINGLE_TOOL",
+    selectedTool: {
+      toolId: "tool-1",
+      toolName: "getLowStockProducts",
+      description: "Returns all products below minimum stock",
+      endpoint: "/products/low-stock",
+      method: "GET",
+      parameters: [],
+      keywords: [],
+      applicationId: "app-1"
+    },
+    toolParameters: {},
+    missingParameters: [],
+    toolResults: { items: [{ sku: "ABC-123" }, { sku: "XYZ-9" }] },
+    toolExecutionFailed: false
+  });
+
+  const payload = JSON.parse(client.calls[0]!.messages[1]!.content) as Record<string, unknown>;
+
+  assert.deepEqual(payload.toolResults, { items: [{ sku: "ABC-123" }, { sku: "XYZ-9" }] });
+  assert.equal(payload.toolExecutionFailed, false);
+  assert.deepEqual(payload.selectedTool, {
+    toolName: "getLowStockProducts",
+    description: "Returns all products below minimum stock"
+  });
 });
 
 test("generateResponse throws when OpenAI returns an empty response", async () => {
@@ -128,7 +163,9 @@ test("generateResponse throws when OpenAI returns an empty response", async () =
       intent: "NO_TOOL",
       selectedTool: null,
       toolParameters: {},
-      missingParameters: []
+      missingParameters: [],
+      toolResults: null,
+      toolExecutionFailed: false
     })
   );
 });
