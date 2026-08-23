@@ -128,3 +128,52 @@ test("findByApplication scopes by both company and application", async () => {
   assert.equal((await repository.findByApplication("company-1", "app-2"))?.reportSettingId, "rs-3");
   assert.equal(await repository.findByApplication("company-3", "app-1"), null);
 });
+
+test("listEnabledAcrossCompanies returns enabled settings of every company", async () => {
+  const { client } = createClient([
+    settings(),
+    settings({ reportSettingId: "rs-2", companyId: "company-2", applicationId: "app-9" }),
+    settings({ reportSettingId: "rs-3", companyId: "company-3", applicationId: "app-7" })
+  ]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  const active = await repository.listEnabledAcrossCompanies();
+
+  assert.deepEqual(
+    active.map((item) => item.companyId).sort(),
+    ["company-1", "company-2", "company-3"]
+  );
+});
+
+test("listEnabledAcrossCompanies excludes disabled settings", async () => {
+  const { client } = createClient([
+    settings(),
+    settings({ reportSettingId: "rs-2", companyId: "company-2", isEnabled: false })
+  ]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  const active = await repository.listEnabledAcrossCompanies();
+
+  assert.deepEqual(
+    active.map((item) => item.reportSettingId),
+    ["rs-1"]
+  );
+});
+
+test("listEnabledAcrossCompanies preserves each tenant's identifiers", async () => {
+  const { client } = createClient([settings({ reportSettingId: "rs-9", companyId: "company-9", applicationId: "app-9" })]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  const [active] = await repository.listEnabledAcrossCompanies();
+
+  assert.equal(active?.reportSettingId, "rs-9");
+  assert.equal(active?.companyId, "company-9");
+  assert.equal(active?.applicationId, "app-9");
+});
+
+test("listEnabledAcrossCompanies returns an empty list when nothing is enabled", async () => {
+  const { client } = createClient([settings({ isEnabled: false })]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  assert.deepEqual(await repository.listEnabledAcrossCompanies(), []);
+});

@@ -1,0 +1,55 @@
+import { Queue, Worker, type Processor } from "bullmq";
+
+import { redis } from "../redis/client.js";
+import {
+  REPORT_QUEUE_NAME,
+  REPORT_SCHEDULER_QUEUE_NAME
+} from "./report-queue.js";
+
+/**
+ * BullMQ runs on the application's existing Redis connection rather than a
+ * second Redis system, as required by the frozen stack ("Redis: cache, BullMQ
+ * infrastructure, generated tools, and tool registry"). The shared client is
+ * already configured with `maxRetriesPerRequest: null`, which BullMQ requires;
+ * BullMQ duplicates the connection itself for its blocking operations.
+ */
+const connection = redis;
+
+let reportQueue: Queue | undefined;
+let schedulerQueue: Queue | undefined;
+
+/**
+ * Lazily constructed, like every other composition root here: importing this
+ * module must not open a queue, so code paths that inject fakes never touch
+ * Redis.
+ */
+export const getReportQueue = (): Queue => {
+  reportQueue ??= new Queue(REPORT_QUEUE_NAME, { connection });
+
+  return reportQueue;
+};
+
+export const getReportSchedulerQueue = (): Queue => {
+  schedulerQueue ??= new Queue(REPORT_SCHEDULER_QUEUE_NAME, { connection });
+
+  return schedulerQueue;
+};
+
+/**
+ * `concurrency` is the validated `REPORT_WORKER_CONCURRENCY` setting (default
+ * 1, hard-capped by config/queue.ts), so report throughput is operator-tunable
+ * without ever becoming unbounded.
+ */
+export const createReportWorker = (processor: Processor, concurrency: number): Worker =>
+  new Worker(REPORT_QUEUE_NAME, processor, { connection, concurrency });
+
+/** The scan is a single cheap tick; it stays serial deliberately. */
+export const createReportSchedulerWorker = (processor: Processor): Worker =>
+  new Worker(REPORT_SCHEDULER_QUEUE_NAME, processor, { connection, concurrency: 1 });
+
+export const closeQueues = async (): Promise<void> => {
+  await Promise.all([reportQueue?.close(), schedulerQueue?.close()]);
+
+  reportQueue = undefined;
+  schedulerQueue = undefined;
+};

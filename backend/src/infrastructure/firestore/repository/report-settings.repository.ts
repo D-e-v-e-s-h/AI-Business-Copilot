@@ -80,4 +80,22 @@ export class FirestoreReportSettingsRepository implements ReportSettingsReposito
 
     return data ? (data as unknown as ReportSettings) : null;
   }
+
+  /**
+   * The one query that is not company-scoped, for the Milestone 16 scheduler.
+   * The filter is `isEnabled` only — "Get All Active Report Settings" — so a
+   * disabled setting never leaves Firestore, and the returned documents keep
+   * their own tenant identifiers for the scoped re-read the worker performs.
+   */
+  public async listEnabledAcrossCompanies(): Promise<ReportSettings[]> {
+    const snapshot = await this.firestoreClient
+      .collection(REPORT_SETTINGS_COLLECTION)
+      .where("isEnabled", "==", true)
+      .get();
+
+    return snapshot.docs
+      .map((document) => document.data())
+      .filter((data): data is Record<string, unknown> => Boolean(data))
+      .map((data) => data as unknown as ReportSettings);
+  }
 }

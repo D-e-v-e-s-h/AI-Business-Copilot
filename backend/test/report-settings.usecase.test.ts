@@ -40,7 +40,8 @@ const createRepository = (seed: ReportSettings[] = []) => {
     findById: async (companyId, reportSettingId) =>
       stored.find((item) => item.reportSettingId === reportSettingId && item.companyId === companyId) ?? null,
     findByApplication: async (companyId, applicationId) =>
-      stored.find((item) => item.applicationId === applicationId && item.companyId === companyId) ?? null
+      stored.find((item) => item.applicationId === applicationId && item.companyId === companyId) ?? null,
+    listEnabledAcrossCompanies: async () => stored.filter((item) => item.isEnabled)
   };
 
   return repository;

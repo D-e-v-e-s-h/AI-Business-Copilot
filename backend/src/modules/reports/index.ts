@@ -1,16 +1,20 @@
 import { env } from "../../config/env.js";
 import { OpenAiReportNarrator } from "../../infrastructure/llm/openai-report-narrator.js";
 import { getOpenAiClient } from "../../infrastructure/llm/openai-client.js";
+import { getReportQueue } from "../../infrastructure/queue/client.js";
+import { BullMqReportQueue } from "../../infrastructure/queue/report-queue.js";
 import { ChartJsChartRenderer } from "../../infrastructure/reports/chartjs-chart-renderer.js";
 import { PdfKitReportRenderer } from "../../infrastructure/reports/pdfkit-report-renderer.js";
 import { getSaveAnalyticsSnapshotUseCase } from "../analytics/index.js";
 import { getExecuteToolUseCase, getGetToolByIdUseCase } from "../ai/tools/index.js";
 import { getGetIntegrationUseCase } from "../integrations/index.js";
-import { getGetReportSettingsUseCase } from "../report-settings/index.js";
+import { getGetReportSettingsUseCase, getListActiveReportSettingsUseCase } from "../report-settings/index.js";
 import type { ChartRendererPort } from "./domain/ports/chart-renderer.js";
 import type { ReportNarratorPort } from "./domain/ports/report-narrator.js";
 import type { ReportPdfRendererPort } from "./domain/ports/report-pdf-renderer.js";
 import { GenerateReportUseCase } from "./usecase/generate-report.usecase.js";
+import { RunReportJobUseCase } from "./usecase/run-report-job.usecase.js";
+import { ScheduleDueReportsUseCase } from "./usecase/schedule-due-reports.usecase.js";
 
 let chartRenderer: ChartRendererPort | undefined;
 let pdfRenderer: ReportPdfRendererPort | undefined;
@@ -62,3 +66,14 @@ export const getGenerateReportUseCase = (): GenerateReportUseCase =>
     getSaveAnalyticsSnapshotUseCase(),
     getGetIntegrationUseCase()
   );
+
+/**
+ * Milestone 16. The scheduler reads across tenants through the internal
+ * report-settings use case and hands work to BullMQ through the queue port;
+ * the worker re-enters the tenant-scoped path and reuses M15 generation whole.
+ */
+export const getScheduleDueReportsUseCase = (): ScheduleDueReportsUseCase =>
+  new ScheduleDueReportsUseCase(getListActiveReportSettingsUseCase(), new BullMqReportQueue(getReportQueue()));
+
+export const getRunReportJobUseCase = (): RunReportJobUseCase =>
+  new RunReportJobUseCase(getGetReportSettingsUseCase(), getGenerateReportUseCase());

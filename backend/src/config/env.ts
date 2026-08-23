@@ -2,6 +2,8 @@ import "dotenv/config";
 
 import { z } from "zod";
 
+import { reportWorkerConcurrencySchema } from "./queue.js";
+
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
@@ -23,7 +25,8 @@ const environmentSchema = z.object({
       message: "REDIS_URL must use redis:// or rediss://"
     }),
   OPENAI_API_KEY: z.string().trim().min(1, "OPENAI_API_KEY is required"),
-  OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini")
+  OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
+  REPORT_WORKER_CONCURRENCY: reportWorkerConcurrencySchema
 });
 
 const parsedEnvironment = environmentSchema.safeParse(process.env);

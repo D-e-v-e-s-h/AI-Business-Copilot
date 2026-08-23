@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 15 — Reports**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 16 — BullMQ / Cron Jobs**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M15)
+## Implemented modules (M1–M16)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -77,6 +77,7 @@ Two separate planes that never mix:
 | **Tool Execution** | 14 | Executes a selected tool against the customer's API and feeds the result back into the workflow |
 | **Report Settings** | 15 | Owner-configurable report schedule, sections, `sectionToolMapping` and `sectionFieldMapping` |
 | **Reports** | 15 | On-demand analytical PDF report: tools → normalization → charts → AI narratives → PDF → analytics snapshot |
+| **BullMQ / cron report scheduling** | 16 | Per-timezone due check, deduplicated queue jobs, bounded-retry worker driving Milestone 15 |
 
 ### Reports (Milestone 15)
 
@@ -104,7 +105,29 @@ Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
 - The four sections are fetched **concurrently** and are failure-isolated: a failing tool, a failed chart render, or an unavailable OpenAI degrades only its own part of the report.
 - The report date is validated as a real calendar date (`YYYY-MM-DD`) by a pure domain service before any tool call or persistence.
 
-Report generation is **internal** (no REST endpoint or permission is defined for it) and returns the PDF as a buffer. Scheduling and WhatsApp delivery are later milestones.
+Report generation is **internal** (no REST endpoint or permission is defined for it) and returns the PDF as a buffer. It is driven on demand or by the Milestone 16 scheduler below; WhatsApp delivery is later work.
+
+### Report scheduling (Milestone 16)
+
+```
+BullMQ job scheduler (cron, every minute)
+    → Get active report settings (all tenants)
+    → Due check: enabled + reportFrequency + reportTime in the setting's timezone
+    → Enqueue report job  (id: report-<reportSettingId>-<reportDate>)
+    → BullMQ worker → RunReportJobUseCase → GenerateReportUseCase (M15)
+```
+
+- **Timezone-correct.** The due check reads the local date and time-of-day in each setting's own IANA timezone via `Intl.DateTimeFormat` — never the server's clock, and DST-correct because no offset arithmetic is done. The report date is the **local** `YYYY-MM-DD`, which may differ from the server's UTC date. `DAILY` is the only frequency the architecture defines.
+- **No back-filling.** A setting stays due for the rest of its local day, so a scheduler that was down at the configured minute still catches up — but a report whose settings were created or changed *after* today's `reportTime` (in its own timezone) waits for the next local occurrence instead of retroactively generating a report nobody had scheduled. Enabling a report at 22:00 with `reportTime` 08:00 first runs the following day at 08:00. An outage never rewrites `updatedAt`, so catch-up is unaffected.
+- **Cross-tenant by exception.** The scheduler has no JWT, so `listEnabledAcrossCompanies()` is the one query that is not company-scoped. It is internal-only — no route, controller or permission reaches it — and every request-serving method remains company-scoped. Before generating, the worker re-reads the settings through the company-scoped lookup and requires the queued `reportSettingId` to match, so a stale setting/application pairing is never generated.
+- **Deduplicated by job id.** `report-<reportSettingId>-<reportDate>` is unique in BullMQ, and finished jobs are retained 48h so the id stays reserved for that report date. The id is deliberately colon-free: BullMQ rejects custom ids containing `:` outside a legacy branch its own source marks for removal. No extra bookkeeping store was added.
+- **Failed runs are recoverable.** A job that exhausted its retries would otherwise hold its id and cost the tenant the whole day's report. Such a job — and only one still in the `failed` state — is replaced after a **1-hour cooldown**, far longer than the worker's own ~90 s retry window, so recovery can never become a retry loop. The replacement carries the same payload, so the report date stays fixed. Queued, running and completed jobs are never touched.
+- **Minimal payloads.** Only `reportSettingId`, `companyId`, `applicationId`, `reportDate` are queued; a payload with any missing, blank or extra field is rejected, so credentials, tokens, API responses and user data never enter Redis.
+- **Bounded retries.** `attempts: 3` (one attempt plus the frozen `MAX_RETRIES = 2`) with exponential backoff. Because the report date is fixed at scheduling time, a retry or a recovery updates that day's idempotent analytics snapshot rather than creating a duplicate.
+- **Observable.** A report that cannot be queued is isolated to that tenant, counted, and logged with its identifiers and reason (never credentials or customer data); the scan is summarised only when something happened. Worker `failed` and `error` events are logged too.
+- BullMQ runs on the **existing** Redis connection; a recurring job scheduler (not an in-process timer) means a fleet of instances produces one scan per minute in total. Report-worker concurrency is set by `REPORT_WORKER_CONCURRENCY` (default 1, capped at 20). Workers start with the server and close on shutdown; startup wires only queues and workers, so an unreachable queue — or a report dependency that cannot be built — is logged without stopping the API.
+
+`analytics.job.ts` and `cleanup.job.ts` appear in the architecture's directory tree but no behaviour is defined for them, so they are not implemented.
 
 ### Tool Execution (Milestone 14)
 
@@ -179,14 +202,16 @@ The Tool Registry, Tool Execution, and report generation are **internal** — co
 
 ```
 src/
-├── config/            env validation, JWT config
+├── config/            env validation, JWT config, queue config
 ├── infrastructure/
 │   ├── api-client/    HTTP clients (connection tester, Swagger fetcher, tool executor)
 │   ├── crypto/        credential encryption
 │   ├── firestore/     Firestore client + repositories
 │   ├── llm/           OpenAI client, language model adapter, LangGraph workflow, report narrator
+│   ├── queue/         BullMQ queues/workers, report queue adapter
 │   ├── redis/         Redis client, tool cache, tool registry, permission cache
 │   └── reports/       Chart.js renderer, PDFKit renderer
+├── jobs/              report.job.ts — scheduled report generation
 ├── modules/
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution
@@ -235,6 +260,7 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `REDIS_URL` | **yes** | `redis://` or `rediss://` connection URL |
 | `OPENAI_API_KEY` | **yes** | Used by the LangGraph workflow. Never commit a real key |
 | `OPENAI_MODEL` | no | Chat completion model; defaults to `gpt-4o-mini` |
+| `REPORT_WORKER_CONCURRENCY` | no | Scheduled reports processed at once per worker; integer 1–20, defaults to `1` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | Local service-account JSON path. In production use Application Default Credentials instead |
 | `MAIN_APP_JWT_SECRET` | conditional | Required for JWT authentication |
 | `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` | conditional | Base64 32-byte AES-256-GCM key; required by the integrations module |
@@ -251,25 +277,18 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **431 tests, all passing** as of Milestone 15.
+Uses the built-in Node test runner via `tsx`. **512 tests, all passing** as of Milestone 16.
 
-No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, or LangGraph client. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
+No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 ## Roadmap
 
-**Next: Milestone 16 — BullMQ / Cron Jobs.** This is what turns the existing on-demand pipelines into scheduled ones:
-
-```
-Cron job → active report settings → check reportTime + timezone
-   → GenerateReportUseCase (Milestone 15) → WhatsApp delivery
-```
-
-`GenerateReportUseCase` already returns a `SKIPPED` / `GENERATED` result so a scheduler can distinguish "nothing to do" from a failure, and `reportTime` / `timezone` / `reportFrequency` are already stored and exposed by the Report Settings API.
+**Next: Milestone 17 — Testing and integration verification.**
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
-- Scheduled **WhatsApp report delivery** — the report is generated but not delivered
-- BullMQ background jobs and cron scheduling, including Swagger change detection
+- **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
+- Swagger change-detection scheduling (the report queue is in place; this cron is not)
 - Conversation and message persistence (chat currently returns a response without storing it)
 - WebSocket / streaming chat
 - Hybrid keyword + vector tool search (search is currently keyword-based)

@@ -19,6 +19,7 @@
   "dependencies": {
     "@langchain/core": "^1.2.9",
     "@langchain/langgraph": "^1.4.12",
+    "bullmq": "^6.2.0",
     "chart.js": "^4.5.1",
     "chartjs-node-canvas": "^5.0.0",
     "dotenv": "^16.6.1",
