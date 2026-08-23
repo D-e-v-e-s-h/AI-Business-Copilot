@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  FirestoreReportSettingsRepository,
+  type ReportSettingsFirestoreClient
+} from "../src/infrastructure/firestore/repository/report-settings.repository.js";
+import type { ReportSettings } from "../src/modules/report-settings/domain/entities/report-settings.entity.js";
+
+const settings = (overrides: Partial<ReportSettings> = {}): ReportSettings => ({
+  reportSettingId: "rs-1",
+  companyId: "company-1",
+  applicationId: "app-1",
+  isEnabled: true,
+  reportTime: "08:00",
+  timezone: "Asia/Kolkata",
+  reportFrequency: "DAILY",
+  deliveryChannel: "WHATSAPP",
+  selectedSections: ["salesTrend"],
+  sectionToolMapping: { salesTrend: "tool-1" },
+  sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } },
+  createdAt: "2026-08-01T00:00:00.000Z",
+  updatedAt: "2026-08-01T00:00:00.000Z",
+  ...overrides
+});
+
+const createClient = (seed: ReportSettings[] = []) => {
+  const documents = new Map<string, Record<string, unknown>>(
+    seed.map((item) => [item.reportSettingId, { ...item } as unknown as Record<string, unknown>])
+  );
+  const collections: string[] = [];
+
+  const buildQuery = (filters: Array<[string, unknown]>): any => ({
+    where: (field: string, _op: "==", value: unknown) => buildQuery([...filters, [field, value]]),
+    get: async () => ({
+      docs: [...documents.values()]
+        .filter((data) => filters.every(([field, value]) => data[field] === value))
+        .map((data) => ({ exists: true, data: () => data }))
+    })
+  });
+
+  const client: ReportSettingsFirestoreClient = {
+    collection: (name: string) => {
+      collections.push(name);
+
+      return {
+        ...buildQuery([]),
+        doc: (id: string) => ({
+          set: async (data: Record<string, unknown>) => {
+            documents.set(id, data);
+          },
+          get: async () => {
+            const data = documents.get(id);
+
+            return { exists: Boolean(data), data: () => data };
+          }
+        })
+      };
+    }
+  };
+
+  return { client, documents, collections };
+};
+
+test("writes to the report_settings collection", async () => {
+  const { client, collections, documents } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.create(settings());
+
+  assert.deepEqual([...new Set(collections)], ["report_settings"]);
+  assert.equal(documents.size, 1);
+});
+
+test("create then findById round-trips every field, including sectionFieldMapping", async () => {
+  const { client } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+  const original = settings({
+    selectedSections: ["salesTrend", "lowStockProducts"],
+    sectionToolMapping: { salesTrend: "tool-1", lowStockProducts: "tool-4" },
+    sectionFieldMapping: {
+      salesTrend: { labelField: "data.month", valueField: "data.total_sales" },
+      lowStockProducts: { nameField: "sku", stockField: "quantity" }
+    }
+  });
+
+  await repository.create(original);
+  const found = await repository.findById("company-1", "rs-1");
+
+  assert.deepEqual(found, original);
+});
+
+test("update overwrites the stored document", async () => {
+  const { client } = createClient([settings()]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.update(settings({ isEnabled: false, reportTime: "20:00" }));
+  const found = await repository.findById("company-1", "rs-1");
+
+  assert.equal(found?.isEnabled, false);
+  assert.equal(found?.reportTime, "20:00");
+});
+
+test("findById does not return another company's document", async () => {
+  const { client } = createClient([settings()]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  assert.equal(await repository.findById("company-2", "rs-1"), null);
+});
+
+test("findById returns null for a missing document", async () => {
+  const { client } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  assert.equal(await repository.findById("company-1", "missing"), null);
+});
+
+test("findByApplication scopes by both company and application", async () => {
+  const { client } = createClient([
+    settings(),
+    settings({ reportSettingId: "rs-2", companyId: "company-2", applicationId: "app-1" }),
+    settings({ reportSettingId: "rs-3", companyId: "company-1", applicationId: "app-2" })
+  ]);
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  assert.equal((await repository.findByApplication("company-1", "app-1"))?.reportSettingId, "rs-1");
+  assert.equal((await repository.findByApplication("company-2", "app-1"))?.reportSettingId, "rs-2");
+  assert.equal((await repository.findByApplication("company-1", "app-2"))?.reportSettingId, "rs-3");
+  assert.equal(await repository.findByApplication("company-3", "app-1"), null);
+});

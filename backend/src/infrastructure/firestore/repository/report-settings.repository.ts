@@ -1,0 +1,83 @@
+import type { ReportSettings } from "../../../modules/report-settings/domain/entities/report-settings.entity.js";
+import type { ReportSettingsRepository } from "../../../modules/report-settings/domain/repository/report-settings.repository.js";
+
+const REPORT_SETTINGS_COLLECTION = "report_settings";
+
+export interface ReportSettingsFirestoreDocumentSnapshot {
+  exists: boolean;
+  data(): Record<string, unknown> | undefined;
+}
+
+export interface ReportSettingsFirestoreQuerySnapshot {
+  docs: ReadonlyArray<ReportSettingsFirestoreDocumentSnapshot>;
+}
+
+export interface ReportSettingsFirestoreDocumentRef {
+  set(data: Record<string, unknown>): Promise<unknown>;
+  get(): Promise<ReportSettingsFirestoreDocumentSnapshot>;
+}
+
+export interface ReportSettingsFirestoreQuery {
+  where(field: string, op: "==", value: unknown): ReportSettingsFirestoreQuery;
+  get(): Promise<ReportSettingsFirestoreQuerySnapshot>;
+}
+
+export interface ReportSettingsFirestoreCollection extends ReportSettingsFirestoreQuery {
+  doc(id: string): ReportSettingsFirestoreDocumentRef;
+}
+
+export interface ReportSettingsFirestoreClient {
+  collection(name: string): ReportSettingsFirestoreCollection;
+}
+
+/**
+ * Firestore-backed ReportSettingsRepository, following
+ * FirestoreIntegrationRepository's narrow structural client interface so tests
+ * can inject a fake without the Firebase SDK. Both reads are company-scoped:
+ * a document belonging to another company is treated as absent.
+ */
+export class FirestoreReportSettingsRepository implements ReportSettingsRepository {
+  public constructor(private readonly firestoreClient: ReportSettingsFirestoreClient) {}
+
+  public async create(reportSettings: ReportSettings): Promise<void> {
+    await this.firestoreClient
+      .collection(REPORT_SETTINGS_COLLECTION)
+      .doc(reportSettings.reportSettingId)
+      .set({ ...reportSettings });
+  }
+
+  public async update(reportSettings: ReportSettings): Promise<void> {
+    await this.firestoreClient
+      .collection(REPORT_SETTINGS_COLLECTION)
+      .doc(reportSettings.reportSettingId)
+      .set({ ...reportSettings });
+  }
+
+  public async findById(companyId: string, reportSettingId: string): Promise<ReportSettings | null> {
+    const snapshot = await this.firestoreClient.collection(REPORT_SETTINGS_COLLECTION).doc(reportSettingId).get();
+
+    if (!snapshot.exists) {
+      return null;
+    }
+
+    const data = snapshot.data();
+
+    if (!data || data.companyId !== companyId) {
+      return null;
+    }
+
+    return data as unknown as ReportSettings;
+  }
+
+  public async findByApplication(companyId: string, applicationId: string): Promise<ReportSettings | null> {
+    const snapshot = await this.firestoreClient
+      .collection(REPORT_SETTINGS_COLLECTION)
+      .where("companyId", "==", companyId)
+      .where("applicationId", "==", applicationId)
+      .get();
+
+    const data = snapshot.docs[0]?.data();
+
+    return data ? (data as unknown as ReportSettings) : null;
+  }
+}

@@ -18,6 +18,7 @@ export interface AnalyticsFirestoreQuerySnapshot {
 }
 
 export interface AnalyticsFirestoreDocumentRef {
+  set(data: Record<string, unknown>): Promise<unknown>;
   get(): Promise<AnalyticsFirestoreDocumentSnapshot>;
 }
 
@@ -35,14 +36,35 @@ export interface AnalyticsFirestoreClient {
 }
 
 /**
- * Firestore-backed AnalyticsRepository. Read-only: this module never writes
- * analytics documents (they are produced by the out-of-scope Reports pipeline).
- * Pagination/sorting/date-range filtering for listByCompany is done in memory,
- * matching FirestoreIntegrationRepository's established pattern for the
- * expected (small) number of documents per company.
+ * Firestore-backed AnalyticsRepository. `save` persists the snapshot produced by
+ * the Reports pipeline's "Store Analytics" step; the reads are unchanged from
+ * Milestone 13. Pagination/sorting/date-range filtering for listByCompany is
+ * done in memory, matching FirestoreIntegrationRepository's established pattern
+ * for the expected (small) number of documents per company.
  */
 export class FirestoreAnalyticsRepository implements AnalyticsRepository {
   public constructor(private readonly firestoreClient: AnalyticsFirestoreClient) {}
+
+  public async save(analytics: Analytics): Promise<void> {
+    await this.firestoreClient.collection(ANALYTICS_COLLECTION).doc(analytics.analyticsId).set({ ...analytics });
+  }
+
+  public async findByApplicationAndDate(
+    companyId: string,
+    applicationId: string,
+    date: string
+  ): Promise<Analytics | null> {
+    const snapshot = await this.firestoreClient
+      .collection(ANALYTICS_COLLECTION)
+      .where("companyId", "==", companyId)
+      .where("applicationId", "==", applicationId)
+      .where("date", "==", date)
+      .get();
+
+    const data = snapshot.docs[0]?.data();
+
+    return data ? this.toEntity(data) : null;
+  }
 
   public async findById(companyId: string, analyticsId: string): Promise<Analytics | null> {
     const snapshot = await this.firestoreClient.collection(ANALYTICS_COLLECTION).doc(analyticsId).get();

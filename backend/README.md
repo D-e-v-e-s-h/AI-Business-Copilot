@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 14 — Tool Execution**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 15 — Reports**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M14)
+## Implemented modules (M1–M15)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -75,6 +75,36 @@ Two separate planes that never mix:
 | **Chat API** | 12 | `POST /api/chat/applications/:applicationId/messages` |
 | **Analytics** | 13 | Read-only access to pre-calculated analytics documents |
 | **Tool Execution** | 14 | Executes a selected tool against the customer's API and feeds the result back into the workflow |
+| **Report Settings** | 15 | Owner-configurable report schedule, sections, `sectionToolMapping` and `sectionFieldMapping` |
+| **Reports** | 15 | On-demand analytical PDF report: tools → normalization → charts → AI narratives → PDF → analytics snapshot |
+
+### Reports (Milestone 15)
+
+```
+Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
+    → Raw API response → sectionFieldMapping → Normalized report data
+    → Charts / AI narratives → PDFKit → Analytics snapshot
+```
+
+`sectionFieldMapping` maps the customer's **existing** API response fields onto each report section, so customers never modify their APIs and the backend never guesses which field is a business metric:
+
+| Section | Mapping | Chart |
+|---|---|---|
+| `salesTrend` | `labelField`, `valueField` | Bar |
+| `categoryWiseSales` | `labelField`, `valueField` | Pie |
+| `topProducts` | `nameField`, `valueField` | Table (sorted by `valueField` descending, highest 5) |
+| `lowStockProducts` | `nameField`, `stockField` | Table |
+
+- Paths are deterministic and dot-separated (`"month"`, or `"data.month"` when rows are nested). The row collection is located from the two paths' **longest common prefix**, which guarantees both fields are read from the same row.
+- No convention-based guessing, no fallback field detection, and no AI involvement in deciding what a field means.
+- A section that is unselected, unmapped, mapped to another application's tool, unreachable, or unnormalizable renders as **"No data available"** — never a guess. One unreadable row fails its whole section rather than being silently dropped.
+- Tool execution reuses Milestone 14 unchanged through narrow ports; no HTTP, credential, retry, or tenant logic is duplicated.
+- OpenAI receives **only normalized rows** when writing the Business Summary and Recommendations — never tool identifiers, endpoints, credentials, or execution-error text.
+- The analytics snapshot keeps the frozen `metrics: {key, label, value}[]` shape by storing scalar roll-ups; full per-section detail lives in the PDF. It is **idempotent per application + date**, so re-running generation updates that day's document instead of creating a duplicate.
+- The four sections are fetched **concurrently** and are failure-isolated: a failing tool, a failed chart render, or an unavailable OpenAI degrades only its own part of the report.
+- The report date is validated as a real calendar date (`YYYY-MM-DD`) by a pure domain service before any tool call or persistence.
+
+Report generation is **internal** (no REST endpoint or permission is defined for it) and returns the PDF as a buffer. Scheduling and WhatsApp delivery are later milestones.
 
 ### Tool Execution (Milestone 14)
 
@@ -133,7 +163,17 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 | GET | `/:analyticsId` | `analytics:view` |
 | GET | `/application/:applicationId?from=&to=&limit=` | `analytics:view` |
 
-The Tool Registry and Tool Execution are **internal** — consumed by the AI workflow, with no REST endpoints of their own.
+**Report Settings** — `/api/report-settings`
+
+| Method | Path | Permission |
+|---|---|---|
+| POST | `/` | `report-settings:update` |
+| GET | `/:applicationId` | `report-settings:view` |
+| PATCH | `/:reportSettingId` | `report-settings:update` |
+
+The frozen permission matrix defines no `report-settings:create`, so `POST` reuses the single mutation permission that exists rather than inventing one.
+
+The Tool Registry, Tool Execution, and report generation are **internal** — consumed by the AI workflow and the reporting pipeline, with no REST endpoints of their own.
 
 ## Project structure
 
@@ -144,15 +184,18 @@ src/
 │   ├── api-client/    HTTP clients (connection tester, Swagger fetcher, tool executor)
 │   ├── crypto/        credential encryption
 │   ├── firestore/     Firestore client + repositories
-│   ├── llm/           OpenAI client, language model adapter, LangGraph workflow
-│   └── redis/         Redis client, tool cache, tool registry, permission cache
+│   ├── llm/           OpenAI client, language model adapter, LangGraph workflow, report narrator
+│   ├── redis/         Redis client, tool cache, tool registry, permission cache
+│   └── reports/       Chart.js renderer, PDFKit renderer
 ├── modules/
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution
 │   ├── ai-permissions/
 │   ├── analytics/
 │   ├── chat/
-│   └── integrations/
+│   ├── integrations/
+│   ├── report-settings/
+│   └── reports/       Report generation (internal)
 ├── shared/            middleware, errors
 ├── app.ts
 └── server.ts
@@ -208,26 +251,24 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **275 tests, all passing** as of Milestone 14.
+Uses the built-in Node test runner via `tsx`. **431 tests, all passing** as of Milestone 15.
 
-Tests are fully mocked — no test imports `config/env.ts` or a real OpenAI, Firestore, Redis, or LangGraph client. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock.
+No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, or LangGraph client. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 ## Roadmap
 
-**Next: Milestone 15 — Reports.** Planned pipeline, per the frozen architecture:
+**Next: Milestone 16 — BullMQ / Cron Jobs.** This is what turns the existing on-demand pipelines into scheduled ones:
 
 ```
-Cron job → active report settings → check time + timezone
-   → Main Application analytics API → OpenAI summary
-   → Chart.js → chartjs-node-canvas → PDFKit → delivery → store analytics
+Cron job → active report settings → check reportTime + timezone
+   → GenerateReportUseCase (Milestone 15) → WhatsApp delivery
 ```
 
-Report sections are owner-configurable through `report_settings`, where `sectionToolMapping` links each enabled data-driven section to the Tool Registry `toolId` that fetches its data — reusing the Milestone 14 Tool Execution layer.
+`GenerateReportUseCase` already returns a `SKIPPED` / `GENERATED` result so a scheduler can distinguish "nothing to do" from a failure, and `reportTime` / `timezone` / `reportFrequency` are already stored and exposed by the Report Settings API.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
-- Scheduled **WhatsApp report delivery** — planned for the reporting/delivery stage
-- Reports, `report_settings`, chart/PDF generation
+- Scheduled **WhatsApp report delivery** — the report is generated but not delivered
 - BullMQ background jobs and cron scheduling, including Swagger change detection
 - Conversation and message persistence (chat currently returns a response without storing it)
 - WebSocket / streaming chat

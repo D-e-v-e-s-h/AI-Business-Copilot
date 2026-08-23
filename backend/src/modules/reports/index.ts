@@ -1,0 +1,64 @@
+import { env } from "../../config/env.js";
+import { OpenAiReportNarrator } from "../../infrastructure/llm/openai-report-narrator.js";
+import { getOpenAiClient } from "../../infrastructure/llm/openai-client.js";
+import { ChartJsChartRenderer } from "../../infrastructure/reports/chartjs-chart-renderer.js";
+import { PdfKitReportRenderer } from "../../infrastructure/reports/pdfkit-report-renderer.js";
+import { getSaveAnalyticsSnapshotUseCase } from "../analytics/index.js";
+import { getExecuteToolUseCase, getGetToolByIdUseCase } from "../ai/tools/index.js";
+import { getGetIntegrationUseCase } from "../integrations/index.js";
+import { getGetReportSettingsUseCase } from "../report-settings/index.js";
+import type { ChartRendererPort } from "./domain/ports/chart-renderer.js";
+import type { ReportNarratorPort } from "./domain/ports/report-narrator.js";
+import type { ReportPdfRendererPort } from "./domain/ports/report-pdf-renderer.js";
+import { GenerateReportUseCase } from "./usecase/generate-report.usecase.js";
+
+let chartRenderer: ChartRendererPort | undefined;
+let pdfRenderer: ReportPdfRendererPort | undefined;
+let narrator: ReportNarratorPort | undefined;
+
+/**
+ * Lazily-built composition root, deliberately not constructed at module import
+ * time — this keeps the native canvas/PDFKit/OpenAI wiring out of code paths
+ * that inject fakes, matching modules/ai/graph/index.ts and
+ * modules/analytics/index.ts. The chart canvas in particular is expensive to
+ * construct, so it is built once and reused.
+ *
+ * Every collaborator is an existing use case wired through a narrow port:
+ * report settings (M15), tool lookup + tool execution (M10/M14), analytics
+ * persistence (M13), and the integration lookup (M8). Nothing here
+ * re-implements HTTP, authentication, retries, or tenant scoping.
+ */
+const getChartRenderer = (): ChartRendererPort => {
+  chartRenderer ??= new ChartJsChartRenderer();
+
+  return chartRenderer;
+};
+
+const getPdfRenderer = (): ReportPdfRendererPort => {
+  pdfRenderer ??= new PdfKitReportRenderer();
+
+  return pdfRenderer;
+};
+
+const getReportNarrator = (): ReportNarratorPort => {
+  narrator ??= new OpenAiReportNarrator(getOpenAiClient(), env.OPENAI_MODEL);
+
+  return narrator;
+};
+
+/**
+ * Report generation is internal — no REST route and no dedicated AI permission
+ * exist for it in the architecture, so it is exposed as a use case for the
+ * future scheduling milestone to call.
+ */
+export const getGenerateReportUseCase = (): GenerateReportUseCase =>
+  new GenerateReportUseCase(
+    getGetReportSettingsUseCase(),
+    getGetToolByIdUseCase(),
+    getExecuteToolUseCase(),
+    getChartRenderer(),
+    getReportNarrator(),
+    getPdfRenderer(),
+    getSaveAnalyticsSnapshotUseCase(),
+    getGetIntegrationUseCase()
+  );

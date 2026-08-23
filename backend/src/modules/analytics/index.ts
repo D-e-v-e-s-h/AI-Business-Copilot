@@ -4,6 +4,7 @@ import type { AnalyticsRepository } from "./domain/repository/analytics.reposito
 import { GetAnalyticsUseCase } from "./usecase/get-analytics.usecase.js";
 import { ListAnalyticsForApplicationUseCase } from "./usecase/list-analytics-for-application.usecase.js";
 import { ListAnalyticsUseCase } from "./usecase/list-analytics.usecase.js";
+import { SaveAnalyticsSnapshotUseCase } from "./usecase/save-analytics-snapshot.usecase.js";
 
 let analyticsRepository: AnalyticsRepository | undefined;
 
@@ -26,3 +27,10 @@ export const getGetAnalyticsUseCase = (): GetAnalyticsUseCase => new GetAnalytic
 
 export const getListAnalyticsForApplicationUseCase = (): ListAnalyticsForApplicationUseCase =>
   new ListAnalyticsForApplicationUseCase(getAnalyticsRepository());
+
+/**
+ * Internal (no REST route): the Reports module's "Store Analytics" step calls
+ * this, matching how tool execution is exposed from modules/ai/tools/index.ts.
+ */
+export const getSaveAnalyticsSnapshotUseCase = (): SaveAnalyticsSnapshotUseCase =>
+  new SaveAnalyticsSnapshotUseCase(getAnalyticsRepository());
