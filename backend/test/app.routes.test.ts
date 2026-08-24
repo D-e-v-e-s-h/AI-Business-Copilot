@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { app } from "../src/app.js";
+import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
+import { chatRoutes } from "../src/modules/chat/routes/chat.routes.js";
+import { integrationRoutes } from "../src/modules/integrations/routes/integration.routes.js";
+import { reportSettingsRoutes } from "../src/modules/report-settings/routes/report-settings.routes.js";
+import { request } from "./helpers/http.js";
+
+/**
+ * Milestone 17 — application-level verification against the *real* `app.ts` and
+ * the *real* route files.
+ *
+ * Every other HTTP test in this suite rebuilds the middleware chain by hand in
+ * order to inject fakes, which means a mistake in an actual route file — a
+ * wrong mount path, a missing middleware, an unintended endpoint — would not
+ * fail any of them. These tests close that gap without needing any
+ * infrastructure: authentication is the first middleware on every router, so an
+ * unauthenticated request proves the route is mounted and ordered correctly and
+ * still stops long before a controller reaches a composition root.
+ */
+
+/** The frozen REST surface: Architecture_Design.excalidraw's API tables. */
+const EXPECTED_ROUTES = {
+  "/api/integrations": {
+    router: integrationRoutes,
+    routes: [
+      "post /",
+      "get /",
+      "get /:integrationId",
+      "patch /:integrationId",
+      "patch /:integrationId/activate",
+      "patch /:integrationId/deactivate",
+      "get /:integrationId/status",
+      "post /:integrationId/test-connection",
+      "post /:integrationId/generate-tools"
+    ]
+  },
+  "/api/chat": {
+    router: chatRoutes,
+    routes: ["post /applications/:applicationId/messages"]
+  },
+  "/api/analytics": {
+    router: analyticsRoutes,
+    routes: ["get /", "get /:analyticsId", "get /application/:applicationId"]
+  },
+  "/api/report-settings": {
+    router: reportSettingsRoutes,
+    routes: ["post /", "get /:applicationId", "patch /:reportSettingId"]
+  }
+} as const;
+
+type RouterLayer = {
+  route?: { path: string; methods: Record<string, boolean>; stack: unknown[] };
+};
+
+const layersOf = (router: unknown): RouterLayer[] => (router as { stack: RouterLayer[] }).stack;
+
+const routeSignatures = (router: unknown): string[] =>
+  layersOf(router)
+    .filter((layer): layer is Required<RouterLayer> => Boolean(layer.route))
+    .flatMap((layer) =>
+      Object.keys(layer.route.methods).map((method) => `${method} ${layer.route.path}`)
+    );
+
+/** Concrete request paths, one per mounted route, for the auth-boundary sweep. */
+const PROBE_PATHS: Array<[string, string]> = [
+  ["POST", "/api/integrations"],
+  ["GET", "/api/integrations"],
+  ["GET", "/api/integrations/int-1"],
+  ["PATCH", "/api/integrations/int-1"],
+  ["PATCH", "/api/integrations/int-1/activate"],
+  ["PATCH", "/api/integrations/int-1/deactivate"],
+  ["GET", "/api/integrations/int-1/status"],
+  ["POST", "/api/integrations/int-1/test-connection"],
+  ["POST", "/api/integrations/int-1/generate-tools"],
+  ["POST", "/api/chat/applications/app-1/messages"],
+  ["GET", "/api/analytics"],
+  ["GET", "/api/analytics/ana-1"],
+  ["GET", "/api/analytics/application/app-1"],
+  ["POST", "/api/report-settings"],
+  ["GET", "/api/report-settings/app-1"],
+  ["PATCH", "/api/report-settings/rs-1"]
+];
+
+test("app.ts mounts exactly the frozen REST surface — no unintended routes", () => {
+  for (const [mountPath, { router, routes }] of Object.entries(EXPECTED_ROUTES)) {
+    assert.deepEqual(
+      routeSignatures(router).sort(),
+      [...routes].sort(),
+      `${mountPath} exposes a different set of routes than the architecture defines`
+    );
+  }
+
+  const total = Object.values(EXPECTED_ROUTES).reduce((sum, { routes }) => sum + routes.length, 0);
+  assert.equal(total, PROBE_PATHS.length, "every mounted route must be probed below");
+});
+
+test("every route runs authentication → authorization → validation → controller", () => {
+  for (const [mountPath, { router }] of Object.entries(EXPECTED_ROUTES)) {
+    const layers = layersOf(router);
+
+    // The router-level authenticateJwt() is registered with .use() before any
+    // route, so it is the first layer and carries no `route`.
+    assert.equal(layers[0]?.route, undefined, `${mountPath} does not authenticate before its first route`);
+
+    for (const layer of layers) {
+      if (layer.route) {
+        assert.equal(
+          layer.route.stack.length,
+          3,
+          `${mountPath} ${layer.route.path} should have exactly requirePermission → validateRequest → controller`
+        );
+      }
+    }
+  }
+});
+
+test("every mounted route rejects an unauthenticated request with the standard 401 envelope", async () => {
+  for (const [method, path] of PROBE_PATHS) {
+    const response = await request(app, path, { method });
+
+    assert.equal(response.status, 401, `${method} ${path} should require authentication`);
+    assert.match(response.contentType, /application\/json/);
+    assert.deepEqual(response.json, {
+      success: false,
+      message: "Unauthorized",
+      error: { code: "UNAUTHORIZED" }
+    });
+  }
+});
+
+test("an unknown route returns the standard 404 NOT_FOUND envelope, not Express's HTML page", async () => {
+  const response = await request(app, "/api/does-not-exist");
+
+  assert.equal(response.status, 404);
+  assert.match(response.contentType, /application\/json/);
+  assert.deepEqual(response.json, {
+    success: false,
+    message: "Route not found.",
+    error: { code: "NOT_FOUND" }
+  });
+  assert.doesNotMatch(response.body, /<html/i);
+});
+
+test("an unknown path under a mounted router answers 401, not an HTML page", async () => {
+  // Each router registers authenticateJwt() with .use(), so it covers every
+  // path beneath its mount point — including ones that match no route. An
+  // unauthenticated caller therefore gets 401 rather than a 404 that would
+  // reveal which sub-paths exist. Either way the response is the frozen JSON
+  // envelope, never Express's built-in HTML error page.
+  const response = await request(app, "/api/integrations/int-1/not-a-real-action", { method: "POST" });
+
+  assert.equal(response.status, 401);
+  assert.equal(response.json.error.code, "UNAUTHORIZED");
+  assert.doesNotMatch(response.body, /<html/i);
+});
+
+test("a malformed JSON body returns 400 VALIDATION_ERROR, not 500", async () => {
+  const response = await request(app, "/api/chat/applications/app-1/messages", {
+    method: "POST",
+    rawBody: "{ this is not json",
+    headers: { "content-type": "application/json" }
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.json.success, false);
+  assert.equal(response.json.message, "Validation failed");
+  assert.equal(response.json.error.code, "VALIDATION_ERROR");
+  assert.equal(response.json.error.fields.body, "entity.parse.failed");
+});
+
+test("an oversized request body returns 400 VALIDATION_ERROR, not 500 or 413", async () => {
+  const response = await request(app, "/api/chat/applications/app-1/messages", {
+    method: "POST",
+    rawBody: JSON.stringify({ message: "x".repeat(1_200_000) }),
+    headers: { "content-type": "application/json" }
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.json.error.code, "VALIDATION_ERROR");
+  assert.equal(response.json.error.fields.body, "entity.too.large");
+});
+
+test("body-parser failures are rejected before authentication, so no token is required to observe them", async () => {
+  // Body parsing happens at the app level, ahead of every router. The point is
+  // that the client still gets the frozen 400 envelope rather than a 401 that
+  // hides the real problem or a 500 that blames the server.
+  const response = await request(app, "/api/report-settings", {
+    method: "POST",
+    rawBody: "{{{",
+    headers: { "content-type": "application/json" }
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.json.error.code, "VALIDATION_ERROR");
+});
+
+test("responses do not advertise the server implementation", async () => {
+  const response = await request(app, "/api/analytics");
+
+  assert.equal(response.status, 401);
+  assert.equal(response.body.includes("Express"), false);
+});

@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 16 — BullMQ / Cron Jobs**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 17 — Testing and Integration Verification**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -78,6 +78,7 @@ Two separate planes that never mix:
 | **Report Settings** | 15 | Owner-configurable report schedule, sections, `sectionToolMapping` and `sectionFieldMapping` |
 | **Reports** | 15 | On-demand analytical PDF report: tools → normalization → charts → AI narratives → PDF → analytics snapshot |
 | **BullMQ / cron report scheduling** | 16 | Per-timezone due check, deduplicated queue jobs, bounded-retry worker driving Milestone 15 |
+| **Integration verification** | 17 | Cross-module integration tests through the real `app.ts`, route files and module chains; two Chapter 9 error-contract conformance fixes |
 
 ### Reports (Milestone 15)
 
@@ -198,6 +199,27 @@ The frozen permission matrix defines no `report-settings:create`, so `POST` reus
 
 The Tool Registry, Tool Execution, and report generation are **internal** — consumed by the AI workflow and the reporting pipeline, with no REST endpoints of their own.
 
+### Error responses
+
+Every failure — including ones raised before a route is reached — uses the frozen Chapter 9 envelope, so a client can always parse a response the same way:
+
+```json
+{ "success": false, "message": "Validation failed", "error": { "code": "VALIDATION_ERROR" } }
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| Zod validation failure | 400 | `VALIDATION_ERROR` (with `error.fields`) |
+| Malformed JSON body, or a body over the 1 MB limit | 400 | `VALIDATION_ERROR` (with `error.fields.body`) |
+| Missing/invalid JWT | 401 | `UNAUTHORIZED` |
+| Missing AI permission | 403 | `FORBIDDEN` |
+| Unknown resource, or an unmatched route | 404 | `NOT_FOUND` |
+| Duplicate resource/state conflict | 409 | `CONFLICT` |
+| Anything unexpected | 500 | `INTERNAL_SERVER_ERROR` |
+
+- Request bodies are parsed before routing, so a malformed or oversized body is rejected as a client error rather than surfacing as a server fault. `entity.too.large` is reported as 400 rather than 413, because 413 is not in the frozen status set.
+- An unmatched route returns the JSON envelope, never Express's built-in HTML error page. An unmatched path *beneath* a mounted router returns 401 instead, because each router authenticates across its whole mount point — an unauthenticated caller cannot probe which sub-paths exist.
+
 ## Project structure
 
 ```
@@ -277,13 +299,30 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **512 tests, all passing** as of Milestone 16.
+Uses the built-in Node test runner via `tsx`. **555 tests, all passing** as of Milestone 17.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
+`npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
+
+### Integration tests (Milestone 17)
+
+Four suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
+
+| Suite | Boundary verified |
+|---|---|
+| `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `authenticateJwt → requirePermission → validateRequest → controller`, and every route answers the standard 401 envelope unauthenticated |
+| `chat-flow.integration.test.ts` | HTTP → chat use case → integration lookup → LangGraph → Tool Registry → tool execution → customer API → response generation/validation |
+| `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
+| `scheduled-report-flow.integration.test.ts` | Scheduler → `BullMqReportQueue` → queue → worker processor → `RunReportJobUseCase` → `GenerateReportUseCase` |
+
+Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
+
+Because authentication is the first middleware on every router, the route-level tests exercise the genuine route files without ever reaching a composition root — so they need no environment configuration at all.
+
 ## Roadmap
 
-**Next: Milestone 17 — Testing and integration verification.**
+Milestones 1–17 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
