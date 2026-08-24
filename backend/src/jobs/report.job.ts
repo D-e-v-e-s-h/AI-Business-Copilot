@@ -4,7 +4,7 @@ import { env } from "../config/env.js";
 import {
   createReportSchedulerWorker,
   createReportWorker,
-  closeQueues,
+  closeReportQueues,
   getReportSchedulerQueue
 } from "../infrastructure/queue/client.js";
 import {
@@ -87,5 +87,5 @@ export const stopReportJobs = async (): Promise<void> => {
   await Promise.all(workers.map(async (worker) => worker.close()));
   workers = [];
 
-  await closeQueues();
+  await closeReportQueues();
 };

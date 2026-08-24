@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import { z } from "zod";
 
-import { reportWorkerConcurrencySchema } from "./queue.js";
+import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -26,7 +26,8 @@ const environmentSchema = z.object({
     }),
   OPENAI_API_KEY: z.string().trim().min(1, "OPENAI_API_KEY is required"),
   OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
-  REPORT_WORKER_CONCURRENCY: reportWorkerConcurrencySchema
+  REPORT_WORKER_CONCURRENCY: reportWorkerConcurrencySchema,
+  SWAGGER_SYNC_WORKER_CONCURRENCY: swaggerSyncWorkerConcurrencySchema
 });
 
 const parsedEnvironment = environmentSchema.safeParse(process.env);

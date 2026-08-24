@@ -153,7 +153,49 @@ test("fails without executing when the Integration cannot be resolved for the co
   assert.equal(executor.calls.length, 0);
 });
 
-test("fails without executing when the owning Integration is not ACTIVE", async () => {
+/**
+ * The execution status rule separates owner intent from synchronization health:
+ * PENDING/INACTIVE block execution, ACTIVE/FAILED permit it. FAILED records only
+ * that the last Swagger sync failed (Milestone 18) — the tools in Redis are
+ * still the last known-good set, so refusing them would escalate a Swagger-host
+ * outage into a total Copilot outage for that application.
+ */
+
+test("executes normally for an ACTIVE integration", async () => {
+  const executor = fakeExecutor();
+  const useCase = new ExecuteToolUseCase(fakeRegistry(tool), fakeLookup(integration({ status: "ACTIVE" })), executor);
+
+  const result = await useCase.execute(input);
+
+  assert.equal(result.success, true);
+  assert.equal(executor.calls.length, 1);
+});
+
+test("still executes for a FAILED integration — a failed Swagger sync does not disable last-known-good tools", async () => {
+  const executor = fakeExecutor();
+  const useCase = new ExecuteToolUseCase(fakeRegistry(tool), fakeLookup(integration({ status: "FAILED" })), executor);
+
+  const result = await useCase.execute(input);
+
+  assert.equal(result.success, true);
+  assert.equal(executor.calls.length, 1);
+  assert.equal(executor.calls[0]!.tool.toolId, "tool-1");
+});
+
+test("a FAILED integration still applies its configured credentials, unchanged", async () => {
+  const executor = fakeExecutor();
+  const useCase = new ExecuteToolUseCase(fakeRegistry(tool), fakeLookup(integration({ status: "FAILED" })), executor);
+
+  await useCase.execute(input);
+
+  assert.deepEqual(executor.calls[0]!.target, {
+    baseApiUrl: "https://inventory.company.com/api",
+    authenticationType: "BEARER",
+    credentials: { bearerToken: "secret-token" }
+  });
+});
+
+test("fails without executing when the owning Integration is INACTIVE (owner switched it off)", async () => {
   const executor = fakeExecutor();
   const useCase = new ExecuteToolUseCase(fakeRegistry(tool), fakeLookup(integration({ status: "INACTIVE" })), executor);
 
@@ -162,6 +204,69 @@ test("fails without executing when the owning Integration is not ACTIVE", async 
   assert.equal(result.success, false);
   assert.match(result.success ? "" : result.message, /not active/);
   assert.equal(executor.calls.length, 0);
+});
+
+test("fails without executing when the owning Integration is PENDING (tools were never generated)", async () => {
+  const executor = fakeExecutor();
+  const useCase = new ExecuteToolUseCase(fakeRegistry(tool), fakeLookup(integration({ status: "PENDING" })), executor);
+
+  const result = await useCase.execute(input);
+
+  assert.equal(result.success, false);
+  assert.match(result.success ? "" : result.message, /not active/);
+  assert.equal(executor.calls.length, 0);
+});
+
+test("a FAILED integration is still refused when its authentication type is unsupported (security unchanged)", async () => {
+  const executor = fakeExecutor();
+  const useCase = new ExecuteToolUseCase(
+    fakeRegistry(tool),
+    fakeLookup(
+      integration({
+        status: "FAILED",
+        authenticationType: "OAUTH2",
+        credentials: { clientId: "id", clientSecret: "secret", tokenUrl: "https://auth.example.com/token" }
+      })
+    ),
+    executor
+  );
+
+  const result = await useCase.execute(input);
+
+  assert.equal(result.success, false);
+  assert.match(result.success ? "" : result.message, /OAUTH2/);
+  assert.equal(executor.calls.length, 0);
+});
+
+test("a FAILED integration is still subject to tool security and tenant isolation", async () => {
+  const executor = fakeExecutor();
+
+  // Cross-application tool: refused before the integration status is even read.
+  const foreignTool = { ...tool, applicationId: "app-2" };
+  const crossApplication = await new ExecuteToolUseCase(
+    fakeRegistry(foreignTool),
+    fakeLookup(integration({ status: "FAILED" })),
+    executor
+  ).execute(input);
+
+  // Cross-tenant lookup failure: still refused for a FAILED integration.
+  const crossTenant = await new ExecuteToolUseCase(
+    fakeRegistry(tool),
+    fakeLookup(new AppError("Integration not found.", 404, ERROR_CODES.NOT_FOUND)),
+    executor
+  ).execute(input);
+
+  // Missing required parameter: still never guessed for a FAILED integration.
+  const missingParameter = await new ExecuteToolUseCase(
+    fakeRegistry(tool),
+    fakeLookup(integration({ status: "FAILED" })),
+    executor
+  ).execute({ ...input, parameters: {} });
+
+  assert.equal(crossApplication.success, false);
+  assert.equal(crossTenant.success, false);
+  assert.equal(missingParameter.success, false);
+  assert.equal(executor.calls.length, 0, "no outbound request may be made in any of these cases");
 });
 
 test("refuses to execute an OAUTH2 integration rather than calling it unauthenticated", async () => {

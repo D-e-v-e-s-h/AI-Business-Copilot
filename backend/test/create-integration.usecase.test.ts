@@ -16,7 +16,8 @@ const fakeRepository = (options: { existing?: Integration | null } = {}): Integr
     },
     findById: async () => null,
     findByApplicationName: async () => options.existing ?? null,
-    listByCompany: async () => ({ items: [], total: 0 })
+    listByCompany: async () => ({ items: [], total: 0 }),
+    listSyncableAcrossCompanies: async () => []
   };
 
   return repository;

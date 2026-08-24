@@ -12,7 +12,8 @@ const fakeRepository = (total: number, capturedFilters: ListIntegrationsFilter[]
   listByCompany: async (_companyId, filter) => {
     capturedFilters.push(filter);
     return { items: [], total };
-  }
+  },
+  listSyncableAcrossCompanies: async () => []
 });
 
 test("computes pagination metadata from the repository's total count", async () => {

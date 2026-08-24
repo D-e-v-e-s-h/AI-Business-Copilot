@@ -28,7 +28,8 @@ const fakeRepository = (found: Integration | null): IntegrationRepository => ({
   update: async () => undefined,
   findById: async () => found,
   findByApplicationName: async () => null,
-  listByCompany: async () => ({ items: [], total: 0 })
+  listByCompany: async () => ({ items: [], total: 0 }),
+  listSyncableAcrossCompanies: async () => []
 });
 
 test("returns only status-relevant fields, never internal fields like swaggerHash", async () => {

@@ -5,6 +5,10 @@ import {
   REPORT_QUEUE_NAME,
   REPORT_SCHEDULER_QUEUE_NAME
 } from "./report-queue.js";
+import {
+  SWAGGER_SYNC_QUEUE_NAME,
+  SWAGGER_SYNC_SCHEDULER_QUEUE_NAME
+} from "./swagger-sync-queue.js";
 
 /**
  * BullMQ runs on the application's existing Redis connection rather than a
@@ -17,6 +21,8 @@ const connection = redis;
 
 let reportQueue: Queue | undefined;
 let schedulerQueue: Queue | undefined;
+let swaggerSyncQueue: Queue | undefined;
+let swaggerSyncSchedulerQueue: Queue | undefined;
 
 /**
  * Lazily constructed, like every other composition root here: importing this
@@ -47,9 +53,45 @@ export const createReportWorker = (processor: Processor, concurrency: number): W
 export const createReportSchedulerWorker = (processor: Processor): Worker =>
   new Worker(REPORT_SCHEDULER_QUEUE_NAME, processor, { connection, concurrency: 1 });
 
-export const closeQueues = async (): Promise<void> => {
+export const getSwaggerSyncQueue = (): Queue => {
+  swaggerSyncQueue ??= new Queue(SWAGGER_SYNC_QUEUE_NAME, { connection });
+
+  return swaggerSyncQueue;
+};
+
+export const getSwaggerSyncSchedulerQueue = (): Queue => {
+  swaggerSyncSchedulerQueue ??= new Queue(SWAGGER_SYNC_SCHEDULER_QUEUE_NAME, { connection });
+
+  return swaggerSyncSchedulerQueue;
+};
+
+/**
+ * `concurrency` is the validated `SWAGGER_SYNC_WORKER_CONCURRENCY` setting
+ * (default 1, hard-capped by config/queue.ts), so an operator can tune how many
+ * customers' Swagger documents are fetched at once without that fan-out ever
+ * becoming unbounded.
+ */
+export const createSwaggerSyncWorker = (processor: Processor, concurrency: number): Worker =>
+  new Worker(SWAGGER_SYNC_QUEUE_NAME, processor, { connection, concurrency });
+
+/** The scan is a single cheap tick; it stays serial deliberately. */
+export const createSwaggerSyncSchedulerWorker = (processor: Processor): Worker =>
+  new Worker(SWAGGER_SYNC_SCHEDULER_QUEUE_NAME, processor, { connection, concurrency: 1 });
+
+/**
+ * Report and Swagger-sync queues are closed independently so that stopping one
+ * background feature never tears down the other's queues.
+ */
+export const closeReportQueues = async (): Promise<void> => {
   await Promise.all([reportQueue?.close(), schedulerQueue?.close()]);
 
   reportQueue = undefined;
   schedulerQueue = undefined;
+};
+
+export const closeSwaggerSyncQueues = async (): Promise<void> => {
+  await Promise.all([swaggerSyncQueue?.close(), swaggerSyncSchedulerQueue?.close()]);
+
+  swaggerSyncQueue = undefined;
+  swaggerSyncSchedulerQueue = undefined;
 };

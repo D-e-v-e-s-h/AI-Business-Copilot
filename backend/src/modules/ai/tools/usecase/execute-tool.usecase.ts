@@ -1,3 +1,4 @@
+import { isExecutableIntegrationStatus } from "../../../integrations/domain/entities/integration.entity.js";
 import { isExecutableAuthenticationType } from "../../../integrations/domain/services/integration-authentication.service.js";
 import type { IntegrationLookup } from "../domain/ports/integration-lookup.js";
 import type { ToolExecutionResult, ToolExecutorPort } from "../domain/ports/tool-executor.js";
@@ -65,10 +66,21 @@ export class ExecuteToolUseCase {
       return failure("The application this tool belongs to could not be resolved.");
     }
 
-    // An owner who deactivated an integration expects the Copilot to stop
-    // calling that application; generate-tools always leaves a usable
-    // integration ACTIVE, so this only blocks explicitly disabled ones.
-    if (integration.status !== "ACTIVE") {
+    // Owner intent blocks execution; synchronization health does not.
+    //
+    // PENDING (tools were never generated) and INACTIVE (the owner switched the
+    // application off) are refused here, before any outbound request — an owner
+    // who deactivated an integration expects the Copilot to stop calling that
+    // application.
+    //
+    // FAILED is deliberately allowed. It records that the last Swagger sync
+    // failed (Milestone 18), not that the customer's business API is
+    // unreachable, and the tools already in Redis remain the last known-good
+    // set. Refusing them would escalate a Swagger-host hiccup into a total
+    // Copilot outage for that application until the next sync cycle, while the
+    // scheduler is already retrying and the status is already visible on the
+    // integration status endpoint. See EXECUTABLE_INTEGRATION_STATUSES.
+    if (!isExecutableIntegrationStatus(integration.status)) {
       return failure("The application this tool belongs to is not active.");
     }
 

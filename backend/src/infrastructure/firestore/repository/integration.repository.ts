@@ -1,4 +1,7 @@
-import type { Integration } from "../../../modules/integrations/domain/entities/integration.entity.js";
+import {
+  SYNCABLE_INTEGRATION_STATUSES,
+  type Integration
+} from "../../../modules/integrations/domain/entities/integration.entity.js";
 import type {
   IntegrationRepository,
   ListIntegrationsFilter,
@@ -102,6 +105,30 @@ export class FirestoreIntegrationRepository implements IntegrationRepository {
     const start = (filter.page - 1) * filter.limit;
 
     return { items: entities.slice(start, start + filter.limit), total };
+  }
+
+  /**
+   * The Milestone 18 scheduler's cross-tenant read (see the repository
+   * interface for why it is not company-scoped).
+   *
+   * Issued as one equality query per syncable status rather than a single
+   * `in` query, so the narrow structural client interface above stays at
+   * `"=="` — the same shape every other integration query already needs. The
+   * two statuses are disjoint, so the concatenation contains no duplicates.
+   */
+  public async listSyncableAcrossCompanies(): Promise<Integration[]> {
+    const snapshots = await Promise.all(
+      SYNCABLE_INTEGRATION_STATUSES.map(async (status) =>
+        this.firestoreClient.collection(INTEGRATIONS_COLLECTION).where("status", "==", status).get()
+      )
+    );
+
+    return snapshots.flatMap((snapshot) =>
+      snapshot.docs
+        .map((document) => document.data())
+        .filter((data): data is Record<string, unknown> => Boolean(data))
+        .map((data) => this.toEntity(data))
+    );
   }
 
   private toDocument(integration: Integration): Record<string, unknown> {

@@ -29,7 +29,8 @@ const fakeRepository = (found: Integration | null): IntegrationRepository => ({
   update: async () => undefined,
   findById: async () => found,
   findByApplicationName: async () => null,
-  listByCompany: async () => ({ items: [], total: 0 })
+  listByCompany: async () => ({ items: [], total: 0 }),
+  listSyncableAcrossCompanies: async () => []
 });
 
 const fakeTester = (result: ConnectionTestResult, calls: ConnectionTestTarget[]): ConnectionTester => ({

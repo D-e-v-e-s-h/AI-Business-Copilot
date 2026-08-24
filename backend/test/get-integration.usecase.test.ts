@@ -29,7 +29,8 @@ const fakeRepository = (found: Integration | null): IntegrationRepository => ({
   findById: async (companyId, integrationId) =>
     found && found.companyId === companyId && found.integrationId === integrationId ? found : null,
   findByApplicationName: async () => null,
-  listByCompany: async () => ({ items: [], total: 0 })
+  listByCompany: async () => ({ items: [], total: 0 }),
+  listSyncableAcrossCompanies: async () => []
 });
 
 test("returns the integration when it exists for the requesting company", async () => {

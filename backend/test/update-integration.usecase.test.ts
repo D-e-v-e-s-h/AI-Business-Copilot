@@ -35,7 +35,8 @@ const fakeRepository = (options: {
     },
     findById: async () => options.existing ?? null,
     findByApplicationName: async () => options.duplicate ?? null,
-    listByCompany: async () => ({ items: [], total: 0 })
+    listByCompany: async () => ({ items: [], total: 0 }),
+    listSyncableAcrossCompanies: async () => []
   };
 
   return repository;

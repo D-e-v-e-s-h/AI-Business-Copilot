@@ -795,7 +795,7 @@
     {
       "id": "gGINzEjGp-SSH1cu2vSgz",
       "type": "rectangle",
-      "x": -3982.7305424812203,
+      "x": -3904.7305424812203,
       "y": 68828.99408701391,
       "width": 737.4157521804012,
       "height": 1651.3409695622859,
@@ -816,8 +816,8 @@
         "type": 3
       },
       "seed": 346094925,
-      "version": 650,
-      "versionNonce": 1348677484,
+      "version": 728,
+      "versionNonce": 1617499390,
       "isDeleted": false,
       "boundElements": [
         {
@@ -825,14 +825,14 @@
           "type": "arrow"
         }
       ],
-      "updated": 1786521713049,
+      "updated": 1787599034085,
       "link": null,
       "locked": false
     },
     {
       "id": "45XNVokxR0ERXvaPqVQg6",
       "type": "text",
-      "x": -3950.8985159024287,
+      "x": -3872.8985159024287,
       "y": 68876.31664492298,
       "width": 675.5527427699348,
       "height": 57.145648179463144,
@@ -851,11 +851,11 @@
       "index": "c0dh",
       "roundness": null,
       "seed": 168377101,
-      "version": 564,
-      "versionNonce": 1906467308,
+      "version": 642,
+      "versionNonce": 1319024034,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599034085,
       "link": null,
       "locked": false,
       "text": "Integration Sequence Diagram.",
@@ -871,7 +871,7 @@
     {
       "id": "k4OfwXDpM4YNsGfe9j4gn",
       "type": "text",
-      "x": -3901.5343266869413,
+      "x": -3823.5343266869413,
       "y": 68973.73991916944,
       "width": 565.7533569335938,
       "height": 1468.3354063715578,
@@ -890,11 +890,11 @@
       "index": "c0di",
       "roundness": null,
       "seed": 278462051,
-      "version": 649,
-      "versionNonce": 636425679,
+      "version": 727,
+      "versionNonce": 2013949310,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786776006936,
+      "updated": 1787599034085,
       "link": null,
       "locked": false,
       "text": "    User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/integrations\n   │\n   ▼\nController\n   │\n   ▼\nService\n   │\n   ▼\nRepository\n   │\n   ▼\nFirestore (Status = PENDING)\n   │\n   ▼\nFrontend shows \"Generate Tools\"\n   │\n   ▼\nPOST /api/integrations/:integrationId/generate-tools\n   │\n   ▼\nVerify Credentials\n   │\n   ▼\nDownload Swagger\n   │\n   ▼\nValidate OpenAPI\n   │\n   ▼\nGenerate LangGraph Tools\n   │\n   ▼\nStore Tools (Redis)\n   │\n   ▼\nGenerate Swagger Hash\n   │\n   ▼\nUpdate Integration (Status = ACTIVE)\n   │\n   ▼\nCreate Activity Log\n   │\n   ▼\nCreate Notification\n   │\n   ▼\nReturn Success",
@@ -910,7 +910,7 @@
     {
       "id": "KxpnBWFxKW-0sH8w6DFX4",
       "type": "rectangle",
-      "x": -2880.0309756178412,
+      "x": -2832.0309756178412,
       "y": 68826.76297515389,
       "width": 644.9848093078658,
       "height": 2426.961576693575,
@@ -931,8 +931,8 @@
         "type": 3
       },
       "seed": 118122051,
-      "version": 986,
-      "versionNonce": 759944940,
+      "version": 1034,
+      "versionNonce": 1686605986,
       "isDeleted": false,
       "boundElements": [
         {
@@ -940,14 +940,14 @@
           "type": "arrow"
         }
       ],
-      "updated": 1786521713049,
+      "updated": 1787599029250,
       "link": null,
       "locked": false
     },
     {
       "id": "UWFAWQLYqPzNin6L5cCXC",
       "type": "text",
-      "x": -2850.5582434881994,
+      "x": -2802.5582434881994,
       "y": 68921.68236440235,
       "width": 590.9771728515625,
       "height": 2307.5260239602517,
@@ -966,11 +966,11 @@
       "index": "c0dm",
       "roundness": null,
       "seed": 1936440717,
-      "version": 782,
-      "versionNonce": 168434028,
+      "version": 830,
+      "versionNonce": 1508885182,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599029250,
       "link": null,
       "locked": false,
       "text": "   User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/chat/applications/:applicationId/messages\n   │\n   ▼\nChat Controller\n   │\n   ▼\nChat Service\n   │\n   ▼\nIs this the first message?\n   │\n            ├── YES\n          │      │\n           │      ▼\n                              │  Create Conversation\n   │\n           └── NO\n          │\n          ▼\nContinue Existing Conversation\n   │\n   ▼\nSave User Message (Firestore)\n   │\n   ▼\nLangGraph\n   │\n   ▼\nAnalyze User Intent\n   │\n   ▼\nTool Required?\n   │\n          ├── NO\n          │      │\n           │      ▼\n               │   OpenAI\n   │\n            └── YES\n          │\n          ▼\nLoad Generated Tools (Redis)\n          │\n          ▼\nSelect Appropriate Tool\n          │\n          ▼\nAPI Client\n          │\n          ▼\nMain Application API\n          │\n          ▼\nReceive Business Data\n          │\n          ▼\nOpenAI\n          │\n          ▼\nGenerate Human-Friendly Response\n   │\n   ▼\nSave AI Message (Firestore)\n   │\n   ▼\nUpdate Conversation\n(lastMessageAt)\n   │\n   ▼\nReturn Response\n   │\n   ▼\nFrontend\n   │\n   ▼\nUser",
@@ -986,7 +986,7 @@
     {
       "id": "nqLL9pK5-lUxea1rPHK-0",
       "type": "text",
-      "x": -2779.951188298157,
+      "x": -2731.951188298157,
       "y": 68857.0289921235,
       "width": 513.3292422118265,
       "height": 57.08227051333303,
@@ -1005,11 +1005,11 @@
       "index": "c0dn",
       "roundness": null,
       "seed": 146957965,
-      "version": 707,
-      "versionNonce": 1792805868,
+      "version": 755,
+      "versionNonce": 1341214754,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599029250,
       "link": null,
       "locked": false,
       "text": "Chat Sequence Diagram",
@@ -1046,8 +1046,8 @@
         "type": 3
       },
       "seed": 488889699,
-      "version": 291,
-      "versionNonce": 1485405630,
+      "version": 299,
+      "versionNonce": 605396642,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1059,11 +1059,11 @@
           "type": "arrow"
         },
         {
-          "id": "kl7XY3MAeSlg5LfTDZl4r",
+          "id": "IbpSQvvnWhs7EzG7zZzzl",
           "type": "arrow"
         },
         {
-          "id": "IbpSQvvnWhs7EzG7zZzzl",
+          "id": "kl7XY3MAeSlg5LfTDZl4r",
           "type": "arrow"
         },
         {
@@ -1071,7 +1071,7 @@
           "type": "arrow"
         }
       ],
-      "updated": 1787501668340,
+      "updated": 1787599008273,
       "link": null,
       "locked": false
     },
@@ -1119,7 +1119,7 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 2231.5664194188435,
+      "width": 2153.5664194188435,
       "height": 544.0026429338759,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -1134,11 +1134,11 @@
       "index": "c0dt",
       "roundness": null,
       "seed": 1041036045,
-      "version": 344,
-      "versionNonce": 200016748,
+      "version": 422,
+      "versionNonce": 102580706,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599034085,
       "link": null,
       "locked": false,
       "points": [
@@ -1151,11 +1151,11 @@
           271.61227765644435
         ],
         [
-          -2231.5664194188435,
+          -2153.5664194188435,
           271.61227765644435
         ],
         [
-          -2231.5664194188435,
+          -2153.5664194188435,
           544.0026429338759
         ]
       ],
@@ -1190,7 +1190,7 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 1175.08804727718,
+      "width": 1127.08804727718,
       "height": 541.3709010924504,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -1205,11 +1205,11 @@
       "index": "c0du",
       "roundness": null,
       "seed": 1047605955,
-      "version": 386,
-      "versionNonce": 1213452514,
+      "version": 434,
+      "versionNonce": 904970878,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787501668343,
+      "updated": 1787599029250,
       "link": null,
       "locked": false,
       "points": [
@@ -1222,11 +1222,11 @@
           270.49672172643477
         ],
         [
-          -1175.08804727718,
+          -1127.08804727718,
           270.49672172643477
         ],
         [
-          -1175.08804727718,
+          -1127.08804727718,
           541.3709010924504
         ]
       ],
@@ -1259,10 +1259,10 @@
     {
       "id": "gfRQCkYiCkPA03bzfsQNZ",
       "type": "rectangle",
-      "x": 453.9900028945649,
+      "x": 608.9900028945649,
       "y": 68829.68452709662,
       "width": 586.2428794891912,
-      "height": 1803.8932000548116,
+      "height": 1836.783781412906,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -1280,8 +1280,8 @@
         "type": 3
       },
       "seed": 2002248685,
-      "version": 971,
-      "versionNonce": 615399439,
+      "version": 1172,
+      "versionNonce": 183202430,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1289,17 +1289,17 @@
           "type": "arrow"
         }
       ],
-      "updated": 1786773683868,
+      "updated": 1787599007002,
       "link": null,
       "locked": false
     },
     {
       "id": "L0uHyskxnOXMksB8_QyDV",
       "type": "text",
-      "x": 304.15271650481617,
-      "y": 68965.10556288465,
-      "width": 738.6304432346183,
-      "height": 1651.1839851711818,
+      "x": 533.3873778633699,
+      "y": 68960.62345078276,
+      "width": 679.2947126767112,
+      "height": 1686.3155593237602,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#3bc9db",
@@ -1315,27 +1315,27 @@
       "index": "c0dv",
       "roundness": null,
       "seed": 43763235,
-      "version": 1194,
-      "versionNonce": 1058568129,
+      "version": 2140,
+      "versionNonce": 1890336098,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786773661412,
+      "updated": 1787599007002,
       "link": null,
       "locked": false,
-      "text": "Cron Job\n    │\n    ▼\nGet All Active Integrations\n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                                   │   Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
+      "text": "Cron Job\n    │\n    ▼\n           Get All Syncable Integrations (ACTIVE\n+ FAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                               │ Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
       "fontSize": 28.105259322062672,
       "fontFamily": 5,
       "textAlign": "center",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "Cron Job\n    │\n    ▼\nGet All Active Integrations\n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                                   │   Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
+      "originalText": "Cron Job\n    │\n    ▼\n           Get All Syncable Integrations (ACTIVE + FAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                               │ Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
       "autoResize": false,
       "lineHeight": 1.25
     },
     {
       "id": "1m-rxSkf56WYPCS04a2WV",
       "type": "text",
-      "x": 474.59077923677023,
+      "x": 629.5907792367702,
       "y": 68848.4143954655,
       "width": 545.7596615455403,
       "height": 105.40787125702603,
@@ -1354,11 +1354,11 @@
       "index": "c0dw",
       "roundness": null,
       "seed": 296521795,
-      "version": 843,
-      "versionNonce": 1619586412,
+      "version": 1033,
+      "versionNonce": 1833583038,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599007002,
       "link": null,
       "locked": false,
       "text": "Swagger Change Detection\nFlow Diagram",
@@ -1376,8 +1376,8 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 2129.5785039091115,
-      "height": 545.4534687042033,
+      "width": 2284.5785039091115,
+      "height": 545.353888092679,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -1391,11 +1391,11 @@
       "index": "c0dx",
       "roundness": null,
       "seed": 353605357,
-      "version": 833,
-      "versionNonce": 405366319,
+      "version": 1034,
+      "versionNonce": 348274978,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786773683869,
+      "updated": 1787599007002,
       "link": null,
       "locked": false,
       "points": [
@@ -1408,12 +1408,12 @@
           271.9574976977892
         ],
         [
-          2129.5785039091115,
+          2284.5785039091115,
           271.9574976977892
         ],
         [
-          2129.5785039091115,
-          545.4534687042033
+          2284.5785039091115,
+          545.353888092679
         ]
       ],
       "startBinding": {
@@ -1445,7 +1445,7 @@
     {
       "id": "NMkH6Yvx9N1UGquLj0p1I",
       "type": "rectangle",
-      "x": -1805.882807538102,
+      "x": -1804.882807538102,
       "y": 68820.24307549563,
       "width": 845.4532131562335,
       "height": 2861.1377696199925,
@@ -1467,8 +1467,8 @@
         "type": 3
       },
       "seed": 1207370275,
-      "version": 735,
-      "versionNonce": 1839563372,
+      "version": 826,
+      "versionNonce": 2083603966,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1476,14 +1476,14 @@
           "type": "arrow"
         }
       ],
-      "updated": 1786521713049,
+      "updated": 1787599019056,
       "link": null,
       "locked": false
     },
     {
       "id": "FrBJuZRzJYFj_Yure3rYo",
       "type": "text",
-      "x": -1607.0256515404026,
+      "x": -1606.0256515404026,
       "y": 68850.57146263658,
       "width": 451.35614013671875,
       "height": 121.72652532308042,
@@ -1503,11 +1503,11 @@
       "index": "c0dy",
       "roundness": null,
       "seed": 1957428813,
-      "version": 592,
-      "versionNonce": 2032293100,
+      "version": 683,
+      "versionNonce": 1680487586,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599019056,
       "link": null,
       "locked": false,
       "text": "Authentication &\nAuthorization Flow",
@@ -1523,7 +1523,7 @@
     {
       "id": "qcwAj_znpfJqnIJnGRQ3c",
       "type": "text",
-      "x": -1823.5827951715214,
+      "x": -1822.5827951715214,
       "y": 68991.77838421505,
       "width": 827.6063473772332,
       "height": 2659.825529899104,
@@ -1542,11 +1542,11 @@
       "index": "c0dz",
       "roundness": null,
       "seed": 1514444579,
-      "version": 1400,
-      "versionNonce": 1382078316,
+      "version": 1491,
+      "versionNonce": 1916427902,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1786521713049,
+      "updated": 1787599019056,
       "link": null,
       "locked": false,
       "text": "User\n   │\n   ▼\nLogin to Main Application\n   │\n   ▼\nMain Application Authenticates User\n   │\n   ▼\nMain Application Generates JWT/Bearer Token\n   │\n   ▼\nFrontend Stores Token\n   │\n   ▼\nUser Opens AI Business Copilot\n   │\n   ▼\nFrontend Sends Request + Bearer Token\n   │\n   ▼\nAI Backend\n   │\n   ▼\nJWT Authentication Middleware\n   │\n   ▼\nValidate JWT\n   │\n               ├── Invalid\n          │      │\n           │      ▼\n                                    │   Return 401 Unauthorized\n   │\n            └── Valid\n          │\n          ▼\nExtract User Information\n(userId, companyId, role)\n          │\n          ▼\nAccess Control Service\n          │\n          ▼\nGet AI Role\n          │\n          ▼\nGet AI Permissions\n          │\n          ▼\nPermission Check\n          │\n                                    ├── Permission Denied\n                 │      │\n                  │      ▼\n                                       │   Return 403 Forbidden\n         │\n                                     └── Permission Granted\n                 │\n                 ▼\n                           Proceed to Requested API\n                 │\n                 ▼\n                Controller\n                 │\n                 ▼\n                 Service\n                 │\n                 ▼\n                 Repository\n                 │\n                 ▼\n                          Firestore / LangGraph / Main\nApplication\n                 │\n                 ▼\n              Return Response",
@@ -1560,126 +1560,11 @@
       "lineHeight": 1.25
     },
     {
-      "id": "qJZHQdOugoebpfpdOOUyM",
-      "type": "rectangle",
-      "x": -512.2687054518065,
-      "y": 68824.56010394664,
-      "width": 599.9142179011511,
-      "height": 2174.597384258667,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "#99e9f2",
-      "fillStyle": "solid",
-      "strokeWidth": 4,
-      "strokeStyle": "solid",
-      "roughness": 0,
-      "opacity": 100,
-      "groupIds": [
-        "fB00e3ogjJXPrAriqcUnT"
-      ],
-      "frameId": null,
-      "index": "c0e1",
-      "roundness": {
-        "type": 3
-      },
-      "seed": 1780867661,
-      "version": 866,
-      "versionNonce": 1831126306,
-      "isDeleted": false,
-      "boundElements": [
-        {
-          "id": "QxXdIi6rt-PpGlwaWOw52",
-          "type": "arrow"
-        }
-      ],
-      "updated": 1787501668340,
-      "link": null,
-      "locked": false
-    },
-    {
-      "id": "IsZ56y7zM31BQMHCLZ-gv",
-      "type": "text",
-      "x": -491.77230979719184,
-      "y": 68910.82525199391,
-      "width": 564.2046461493676,
-      "height": 2059.335340620756,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "#99e9f2",
-      "fillStyle": "solid",
-      "strokeWidth": 4,
-      "strokeStyle": "solid",
-      "roughness": 0,
-      "opacity": 100,
-      "groupIds": [
-        "fB00e3ogjJXPrAriqcUnT"
-      ],
-      "frameId": null,
-      "index": "c0e2",
-      "roundness": null,
-      "seed": 294851523,
-      "version": 877,
-      "versionNonce": 546623970,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1787501668340,
-      "link": null,
-      "locked": false,
-      "text": "Cron Job\n   │\n   ▼\nGet All Active Report Settings\n   │\n   ▼\nIs Report Enabled?\n   │\n                    ├── No → Skip\n   │\n           └── Yes\n        │\n        ▼\nCheck Report Time & Timezone\n        │\n        ▼\nResolve sectionToolMapping\n        │\n        ▼\nExecute Report Tools\n(M14 Tool Execution)\n        │\n        ▼\nReceive Raw API Responses\n        │\n        ▼\nApply sectionFieldMapping\n        │\n        ▼\nNormalize & Validate Report Data\n        │\n        ▼\nGenerate AI Summary +\nRecommendations\n(OpenAI)\n        │\n        ▼\nGenerate Charts\n(Chart.js + chartjs-node-canvas)\n        │\n        ▼\nGenerate PDF\n(PDFKit)\n        │\n        ▼\nSend WhatsApp Report\n        │\n        ▼\nStore Analytics\n        │\n        ▼\nCreate Activity Log\n        │\n        ▼\nCreate Notification\n        │\n        ▼\nEnd",
-      "fontSize": 28.4046253878725,
-      "fontFamily": 5,
-      "textAlign": "center",
-      "verticalAlign": "top",
-      "containerId": null,
-      "originalText": "Cron Job\n   │\n   ▼\nGet All Active Report Settings\n   │\n   ▼\nIs Report Enabled?\n   │\n                    ├── No → Skip\n   │\n           └── Yes\n        │\n        ▼\nCheck Report Time & Timezone\n        │\n        ▼\nResolve sectionToolMapping\n        │\n        ▼\nExecute Report Tools\n(M14 Tool Execution)\n        │\n        ▼\nReceive Raw API Responses\n        │\n        ▼\nApply sectionFieldMapping\n        │\n        ▼\nNormalize & Validate Report Data\n        │\n        ▼\nGenerate AI Summary + Recommendations\n(OpenAI)\n        │\n        ▼\nGenerate Charts\n(Chart.js + chartjs-node-canvas)\n        │\n        ▼\nGenerate PDF\n(PDFKit)\n        │\n        ▼\nSend WhatsApp Report\n        │\n        ▼\nStore Analytics\n        │\n        ▼\nCreate Activity Log\n        │\n        ▼\nCreate Notification\n        │\n        ▼\nEnd",
-      "autoResize": false,
-      "lineHeight": 1.25
-    },
-    {
-      "id": "-aQ0klkTSCEd6xN6NVpnn",
-      "type": "text",
-      "x": -468.6025969761279,
-      "y": 68846.23086205951,
-      "width": 519.1535034179688,
-      "height": 55.78561936657108,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "#99e9f2",
-      "fillStyle": "solid",
-      "strokeWidth": 4,
-      "strokeStyle": "solid",
-      "roughness": 0,
-      "opacity": 100,
-      "groupIds": [
-        "fB00e3ogjJXPrAriqcUnT"
-      ],
-      "frameId": null,
-      "index": "c0e3",
-      "roundness": null,
-      "seed": 1298524621,
-      "version": 700,
-      "versionNonce": 2101556542,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1787501668340,
-      "link": null,
-      "locked": false,
-      "text": "Report Generation Flow",
-      "fontSize": 44.628495493256864,
-      "fontFamily": 5,
-      "textAlign": "center",
-      "verticalAlign": "top",
-      "containerId": null,
-      "originalText": "Report Generation Flow",
-      "autoResize": true,
-      "lineHeight": 1.25
-    },
-    {
       "id": "IbpSQvvnWhs7EzG7zZzzl",
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 0.5265242039354234,
+      "width": 0.47347579606457657,
       "height": 536.100158885718,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -1694,11 +1579,11 @@
       "index": "c0e4",
       "roundness": null,
       "seed": 1588150733,
-      "version": 452,
-      "versionNonce": 1227580578,
+      "version": 543,
+      "versionNonce": 250388706,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787501668345,
+      "updated": 1787599019056,
       "link": null,
       "locked": false,
       "points": [
@@ -1707,7 +1592,7 @@
           0
         ],
         [
-          -0.5265242039354234,
+          0.47347579606457657,
           536.100158885718
         ]
       ],
@@ -1742,7 +1627,7 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 1170.1546331963148,
+      "width": 1206.1242526088668,
       "height": 539.136368419975,
       "angle": 0,
       "strokeColor": "#1e1e1e",
@@ -1757,11 +1642,11 @@
       "index": "c0e5",
       "roundness": null,
       "seed": 1805904355,
-      "version": 613,
-      "versionNonce": 1403274658,
+      "version": 812,
+      "versionNonce": 1337861054,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787501668340,
+      "updated": 1787599008272,
       "link": null,
       "locked": false,
       "points": [
@@ -1774,11 +1659,11 @@
           269.39528612280264
         ],
         [
-          1170.1546331963148,
+          1206.1242526088668,
           269.39528612280264
         ],
         [
-          1170.1546331963148,
+          1206.1242526088668,
           539.136368419975
         ]
       ],
@@ -9119,6 +9004,160 @@
       "verticalAlign": "top",
       "containerId": null,
       "originalText": "sectionFieldMapping maps existing Main Application API response fields to the data required by each report section. It allows customers to use their existing API response structure without modifying their APIs. The future frontend will allow the owner to configure these mappings.",
+      "autoResize": false,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "qJZHQdOugoebpfpdOOUyM",
+      "type": "rectangle",
+      "x": -611.2687054518065,
+      "y": 68824.56010394664,
+      "width": 869.9244811433896,
+      "height": 2174.597384258667,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#99e9f2",
+      "fillStyle": "solid",
+      "strokeWidth": 4,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [
+        "nDMCvdhpNNG8xZluuhDZX"
+      ],
+      "frameId": null,
+      "index": "c0l6",
+      "roundness": {
+        "type": 3
+      },
+      "seed": 1780867661,
+      "version": 1068,
+      "versionNonce": 143823998,
+      "isDeleted": false,
+      "boundElements": [
+        {
+          "id": "QxXdIi6rt-PpGlwaWOw52",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1787599008273,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "IsZ56y7zM31BQMHCLZ-gv",
+      "type": "text",
+      "x": -590.7723097971918,
+      "y": 68910.82525199391,
+      "width": 564.2046461493676,
+      "height": 2059.335340620756,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#99e9f2",
+      "fillStyle": "solid",
+      "strokeWidth": 4,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [
+        "nDMCvdhpNNG8xZluuhDZX"
+      ],
+      "frameId": null,
+      "index": "c0l7",
+      "roundness": null,
+      "seed": 294851523,
+      "version": 983,
+      "versionNonce": 372720510,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1787599008272,
+      "link": null,
+      "locked": false,
+      "text": "Cron Job\n   │\n   ▼\nGet All Active Report Settings\n   │\n   ▼\nIs Report Enabled?\n   │\n                    ├── No → Skip\n   │\n           └── Yes\n        │\n        ▼\nCheck Report Time & Timezone\n        │\n        ▼\nResolve sectionToolMapping\n        │\n        ▼\nExecute Report Tools\n(M14 Tool Execution)\n        │\n        ▼\nReceive Raw API Responses\n        │\n        ▼\nApply sectionFieldMapping\n        │\n        ▼\nNormalize & Validate Report Data\n        │\n        ▼\nGenerate AI Summary +\nRecommendations\n(OpenAI)\n        │\n        ▼\nGenerate Charts\n(Chart.js + chartjs-node-canvas)\n        │\n        ▼\nGenerate PDF\n(PDFKit)\n        │\n        ▼\nSend WhatsApp Report\n        │\n        ▼\nStore Analytics\n        │\n        ▼\nCreate Activity Log\n        │\n        ▼\nCreate Notification\n        │\n        ▼\nEnd",
+      "fontSize": 28.4046253878725,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "top",
+      "containerId": null,
+      "originalText": "Cron Job\n   │\n   ▼\nGet All Active Report Settings\n   │\n   ▼\nIs Report Enabled?\n   │\n                    ├── No → Skip\n   │\n           └── Yes\n        │\n        ▼\nCheck Report Time & Timezone\n        │\n        ▼\nResolve sectionToolMapping\n        │\n        ▼\nExecute Report Tools\n(M14 Tool Execution)\n        │\n        ▼\nReceive Raw API Responses\n        │\n        ▼\nApply sectionFieldMapping\n        │\n        ▼\nNormalize & Validate Report Data\n        │\n        ▼\nGenerate AI Summary + Recommendations\n(OpenAI)\n        │\n        ▼\nGenerate Charts\n(Chart.js + chartjs-node-canvas)\n        │\n        ▼\nGenerate PDF\n(PDFKit)\n        │\n        ▼\nSend WhatsApp Report\n        │\n        ▼\nStore Analytics\n        │\n        ▼\nCreate Activity Log\n        │\n        ▼\nCreate Notification\n        │\n        ▼\nEnd",
+      "autoResize": false,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "-aQ0klkTSCEd6xN6NVpnn",
+      "type": "text",
+      "x": -567.6025969761279,
+      "y": 68846.23086205951,
+      "width": 519.1535034179688,
+      "height": 55.78561936657108,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#99e9f2",
+      "fillStyle": "solid",
+      "strokeWidth": 4,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [
+        "nDMCvdhpNNG8xZluuhDZX"
+      ],
+      "frameId": null,
+      "index": "c0l8",
+      "roundness": null,
+      "seed": 1298524621,
+      "version": 806,
+      "versionNonce": 2121218914,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1787599008272,
+      "link": null,
+      "locked": false,
+      "text": "Report Generation Flow",
+      "fontSize": 44.628495493256864,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "top",
+      "containerId": null,
+      "originalText": "Report Generation Flow",
+      "autoResize": true,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "PXzM0ZT1pHnPGmp1PIA5N",
+      "type": "text",
+      "x": -85.93383944871039,
+      "y": 68973.66022077129,
+      "width": 330.10193878937406,
+      "height": 127.97570833261112,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#eaddd7",
+      "fillStyle": "solid",
+      "strokeWidth": 4,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [
+        "nDMCvdhpNNG8xZluuhDZX"
+      ],
+      "frameId": null,
+      "index": "c0l9",
+      "roundness": null,
+      "seed": 1183219966,
+      "version": 640,
+      "versionNonce": 762674978,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1787599008272,
+      "link": null,
+      "locked": false,
+      "text": "ACTIVE integrations are synchronized\nnormally. FAILED integrations are\nretried on subsequent sync cycles.\nINACTIVE and PENDING integrations\nare excluded. A successful sync\nrestores FAILED → ACTIVE.",
+      "fontSize": 17.063427777681483,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "top",
+      "containerId": null,
+      "originalText": "ACTIVE integrations are synchronized normally. FAILED integrations are retried on subsequent sync cycles. INACTIVE and PENDING integrations are excluded. A successful sync restores FAILED → ACTIVE.",
       "autoResize": false,
       "lineHeight": 1.25
     }

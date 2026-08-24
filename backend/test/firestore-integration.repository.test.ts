@@ -161,3 +161,73 @@ test("listByCompany() paginates and sorts results newest-first, scoped by compan
     ["int-2", "int-1"]
   );
 });
+
+test("listSyncableAcrossCompanies() returns ACTIVE and FAILED integrations from every company", async () => {
+  const collection = new FakeCollection();
+  const repository = new FirestoreIntegrationRepository(fakeClient(collection), passthroughCipher);
+
+  await repository.create({ ...sample, integrationId: "int-active-1", companyId: "company-1", status: "ACTIVE" });
+  await repository.create({ ...sample, integrationId: "int-active-2", companyId: "company-2", status: "ACTIVE" });
+  await repository.create({ ...sample, integrationId: "int-failed", companyId: "company-3", status: "FAILED" });
+
+  const syncable = await repository.listSyncableAcrossCompanies();
+
+  assert.deepEqual(
+    syncable.map((integration) => integration.integrationId).sort(),
+    ["int-active-1", "int-active-2", "int-failed"]
+  );
+});
+
+test("listSyncableAcrossCompanies() excludes PENDING and INACTIVE integrations", async () => {
+  const collection = new FakeCollection();
+  const repository = new FirestoreIntegrationRepository(fakeClient(collection), passthroughCipher);
+
+  await repository.create({ ...sample, integrationId: "int-active", status: "ACTIVE" });
+  await repository.create({ ...sample, integrationId: "int-pending", status: "PENDING" });
+  await repository.create({ ...sample, integrationId: "int-inactive", status: "INACTIVE" });
+
+  const syncable = await repository.listSyncableAcrossCompanies();
+
+  assert.deepEqual(
+    syncable.map((integration) => integration.integrationId),
+    ["int-active"]
+  );
+});
+
+test("listSyncableAcrossCompanies() preserves each document's own tenant identifiers", async () => {
+  const collection = new FakeCollection();
+  const repository = new FirestoreIntegrationRepository(fakeClient(collection), passthroughCipher);
+
+  await repository.create({ ...sample, integrationId: "int-1", companyId: "company-1", status: "ACTIVE" });
+  await repository.create({ ...sample, integrationId: "int-2", companyId: "company-2", status: "FAILED" });
+
+  const syncable = await repository.listSyncableAcrossCompanies();
+
+  assert.deepEqual(
+    syncable.map((integration) => [integration.companyId, integration.integrationId]).sort(),
+    [
+      ["company-1", "int-1"],
+      ["company-2", "int-2"]
+    ]
+  );
+});
+
+test("listSyncableAcrossCompanies() decrypts credentials like every other read", async () => {
+  const collection = new FakeCollection();
+  const repository = new FirestoreIntegrationRepository(fakeClient(collection), passthroughCipher);
+
+  await repository.create({ ...sample, integrationId: "int-1", status: "ACTIVE" });
+
+  const [syncable] = await repository.listSyncableAcrossCompanies();
+
+  assert.deepEqual(syncable!.credentials, { bearerToken: "secret-token" });
+});
+
+test("listSyncableAcrossCompanies() returns an empty list when nothing is syncable", async () => {
+  const collection = new FakeCollection();
+  const repository = new FirestoreIntegrationRepository(fakeClient(collection), passthroughCipher);
+
+  await repository.create({ ...sample, integrationId: "int-pending", status: "PENDING" });
+
+  assert.deepEqual(await repository.listSyncableAcrossCompanies(), []);
+});

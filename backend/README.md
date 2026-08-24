@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 17 — Testing and Integration Verification**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 18 — Swagger Change Detection / Sync**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M16)
+## Implemented modules (M1–M18)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -79,6 +79,33 @@ Two separate planes that never mix:
 | **Reports** | 15 | On-demand analytical PDF report: tools → normalization → charts → AI narratives → PDF → analytics snapshot |
 | **BullMQ / cron report scheduling** | 16 | Per-timezone due check, deduplicated queue jobs, bounded-retry worker driving Milestone 15 |
 | **Integration verification** | 17 | Cross-module integration tests through the real `app.ts`, route files and module chains; two Chapter 9 error-contract conformance fixes |
+| **Swagger change detection / sync** | 18 | Six-hourly cron that re-hashes every syncable integration's Swagger and regenerates tools only when it changed; deterministic tool IDs |
+
+### Swagger change detection (Milestone 18)
+
+```
+BullMQ job scheduler (cron, every 6 hours)
+    → Get all syncable integrations (ACTIVE + FAILED, all tenants)
+    → Enqueue sync job  (id: swagger-sync-<integrationId>-<6h window>)
+    → BullMQ worker → RunSwaggerSyncJobUseCase → SwaggerSyncUseCase
+        → download → validate → hash → compare with stored hash
+            ├── unchanged → update lastSyncedAt → stop
+            └── changed   → regenerate tools → store → update hash + lastSyncedAt
+```
+
+- **Tools regenerate only when the hash changes** (frozen rule 12). The document is downloaded exactly once per sync: `SwaggerToolPipeline.load()` returns the parsed document *and* its hash, so the comparison happens after the download and a regeneration reuses the document already in hand. `GenerateToolsUseCase` shares that same pipeline but stays unconditional — an owner clicking **Generate Tools** is an instruction, not a question.
+- **Tool IDs are deterministic**: `toolId = tool-<sha256(applicationId + METHOD + normalized path)>`. This is load-bearing, not cosmetic — `report_settings.sectionToolMapping` stores toolIds, so with random IDs every unattended regeneration would silently invalidate every report section mapping. An endpoint that survives a Swagger change keeps its identity; only an endpoint genuinely removed loses its tool.
+- **Full-set replacement.** The regenerated set replaces the application's Redis tool set wholesale. There is no per-operation diff engine and no stored Swagger snapshot: unchanged operations are identified by their deterministic IDs, added operations get new ones, and deleted operations simply disappear.
+- **Scope is ACTIVE + FAILED.** A failed sync marks the integration `FAILED` (visible through `GET /api/integrations/:integrationId/status`) and the next cycle retries it, restoring `ACTIVE` on success — so a transient DNS or 5xx blip heals itself instead of removing the integration from sync permanently. `INACTIVE` (owner-disabled) and `PENDING` (never generated) are excluded.
+- **`lastSyncedAt` records the last *successful* sync** — advanced on both the unchanged and regenerated branches, deliberately left untouched on failure so stale tools never look freshly checked. A failure also leaves the previously generated tools in place, and `FAILED` does not block tool execution, so chat and reports keep working on the last known-good tools while the Swagger host is down.
+- **An ACTIVE integration with no stored hash is an initial synchronization**, not a "no change" no-op: it gets its first tool set, hash and `lastSyncedAt`.
+- **Deduplicated by job id.** `swagger-sync-<integrationId>-<window>` where the window is `floor(epochMs / 6h)`, matching the cron cadence — repeated ticks, a fleet scanning at once, or a scheduler restart all compute the same id and BullMQ collapses them into one job. Finished jobs are retained 24 h so the id stays reserved for its window. The id is colon-free for the same BullMQ reason as the report job id. There is no failed-job recovery branch: the next window is at most six hours away and the integration is already visibly `FAILED`.
+- **Minimal payloads.** Only `companyId` and `integrationId` are queued; a payload with any missing, blank or extra field is rejected. The Swagger URL, the stored hash and the credentials are all re-resolved from Firestore at execution time, and the worker re-reads the integration company-scoped before fetching anything.
+- **Swagger fetching stays unauthenticated** (unchanged from Milestone 9). A protected Swagger endpoint therefore fails through the normal failure path rather than through an invented authentication mechanism.
+- **Bounded retries.** `attempts: 3` (one attempt plus the frozen `MAX_RETRIES = 2`) with exponential backoff. A retry is safe because a sync is idempotent by construction: an unchanged hash regenerates nothing, and a changed hash rebuilds the same deterministic set from the same document.
+- Sync-worker concurrency is set by `SWAGGER_SYNC_WORKER_CONCURRENCY` (default 1, capped at 20); the scan tick stays serial. Queues, workers and shutdown mirror Milestone 16 exactly, and the report and Swagger-sync queues are started and closed independently so one unreachable queue never disables the other.
+
+Activity log and notification steps of the flow remain deferred — neither module exists — exactly as Milestone 9 deferred the same two steps of the manual flow.
 
 ### Reports (Milestone 15)
 
@@ -136,11 +163,12 @@ BullMQ job scheduler (cron, every minute)
 
 ```
 Validate tool + application  →  Resolve Integration (tenant-scoped)
-      →  Verify Integration is ACTIVE  →  Validate required parameters
+      →  Verify Integration status  →  Validate required parameters
       →  Tool Executor  →  Main Application API
 ```
 
 - Application-scoped tool resolution — a tool is never resolved across applications, and the owning integration must belong to the caller's company.
+- **The status check separates owner intent from synchronization health.** `PENDING` (tools never generated) and `INACTIVE` (the owner switched the application off) are refused before any outbound request. `ACTIVE` and `FAILED` are allowed: `FAILED` records only that the last *Swagger sync* failed (Milestone 18), not that the customer's business API is unreachable, and the tools in Redis are still the last known-good set — so blocking on it would escalate a Swagger-host outage into a total Copilot outage for that application until the next sync cycle. The status stays visible on `GET /api/integrations/:integrationId/status` while the scheduler retries.
 - Required parameters are validated first; missing business-critical values cause the workflow to **ask the user rather than guess**.
 - Parameters are placed according to the generated OpenAPI metadata (`path`, `query`, `header`, `cookie`, and the synthetic `body`). Credential header names are reserved case-insensitively, so a tool-supplied header can never override, duplicate, or bypass the integration's credentials.
 - The abstraction lives in `modules/ai/tools/` (not under `ai/graph/`) and has no LangGraph dependency, so it is reusable by both the chat workflow and the planned Reports module.
@@ -233,7 +261,7 @@ src/
 │   ├── queue/         BullMQ queues/workers, report queue adapter
 │   ├── redis/         Redis client, tool cache, tool registry, permission cache
 │   └── reports/       Chart.js renderer, PDFKit renderer
-├── jobs/              report.job.ts — scheduled report generation
+├── jobs/              report.job.ts, swagger-sync.job.ts — scheduled background work
 ├── modules/
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution
@@ -283,6 +311,7 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `OPENAI_API_KEY` | **yes** | Used by the LangGraph workflow. Never commit a real key |
 | `OPENAI_MODEL` | no | Chat completion model; defaults to `gpt-4o-mini` |
 | `REPORT_WORKER_CONCURRENCY` | no | Scheduled reports processed at once per worker; integer 1–20, defaults to `1` |
+| `SWAGGER_SYNC_WORKER_CONCURRENCY` | no | Scheduled Swagger syncs processed at once per worker; integer 1–20, defaults to `1` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | Local service-account JSON path. In production use Application Default Credentials instead |
 | `MAIN_APP_JWT_SECRET` | conditional | Required for JWT authentication |
 | `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` | conditional | Base64 32-byte AES-256-GCM key; required by the integrations module |
@@ -299,7 +328,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **555 tests, all passing** as of Milestone 17.
+Uses the built-in Node test runner via `tsx`. **640 tests, all passing** as of Milestone 18.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
@@ -315,6 +344,7 @@ Four suites verify that the real modules fit together, rather than testing each 
 | `chat-flow.integration.test.ts` | HTTP → chat use case → integration lookup → LangGraph → Tool Registry → tool execution → customer API → response generation/validation |
 | `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
 | `scheduled-report-flow.integration.test.ts` | Scheduler → `BullMqReportQueue` → queue → worker processor → `RunReportJobUseCase` → `GenerateReportUseCase` |
+| `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
 
 Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
 
@@ -322,12 +352,11 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–17 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
+Milestones 1–18 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
 - **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
-- Swagger change-detection scheduling (the report queue is in place; this cron is not)
 - Conversation and message persistence (chat currently returns a response without storing it)
 - WebSocket / streaming chat
 - Hybrid keyword + vector tool search (search is currently keyword-based)

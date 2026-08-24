@@ -4,6 +4,8 @@ import { HttpSwaggerFetcher } from "../../infrastructure/api-client/http-swagger
 import { AesGcmCredentialsCipher } from "../../infrastructure/crypto/credentials-cipher.js";
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreIntegrationRepository } from "../../infrastructure/firestore/repository/integration.repository.js";
+import { getSwaggerSyncQueue } from "../../infrastructure/queue/client.js";
+import { BullMqSwaggerSyncQueue } from "../../infrastructure/queue/swagger-sync-queue.js";
 import { redis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
@@ -17,6 +19,11 @@ import { GenerateToolsUseCase } from "./usecase/generate-tools.usecase.js";
 import { GetIntegrationStatusUseCase } from "./usecase/get-integration-status.usecase.js";
 import { GetIntegrationUseCase } from "./usecase/get-integration.usecase.js";
 import { ListIntegrationsUseCase } from "./usecase/list-integrations.usecase.js";
+import { ListSyncableIntegrationsUseCase } from "./usecase/list-syncable-integrations.usecase.js";
+import { RunSwaggerSyncJobUseCase } from "./usecase/run-swagger-sync-job.usecase.js";
+import { ScanIntegrationsForSyncUseCase } from "./usecase/scan-integrations-for-sync.usecase.js";
+import { SwaggerSyncUseCase } from "./usecase/swagger-sync.usecase.js";
+import { SwaggerToolPipeline } from "./usecase/swagger-tool-pipeline.js";
 import { TestConnectionUseCase } from "./usecase/test-connection.usecase.js";
 import { UpdateIntegrationUseCase } from "./usecase/update-integration.usecase.js";
 
@@ -88,3 +95,27 @@ export const getTestConnectionUseCase = (): TestConnectionUseCase =>
 
 export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
   new GenerateToolsUseCase(getIntegrationRepository(), getSwaggerFetcher(), getToolCacheRepository());
+
+/**
+ * Milestone 18 — Swagger change detection.
+ *
+ * The scheduler reads across tenants through the internal
+ * `ListSyncableIntegrationsUseCase` and hands work to BullMQ through the queue
+ * port; the worker re-enters the tenant-scoped path and reuses the Milestone 9
+ * generation pipeline whole. None of these has a controller, route or
+ * permission — they are reachable only from `jobs/swagger-sync.job.ts`.
+ */
+const getSwaggerToolPipeline = (): SwaggerToolPipeline =>
+  new SwaggerToolPipeline(getSwaggerFetcher(), getToolCacheRepository());
+
+export const getSwaggerSyncUseCase = (): SwaggerSyncUseCase =>
+  new SwaggerSyncUseCase(getIntegrationRepository(), getSwaggerToolPipeline());
+
+export const getScanIntegrationsForSyncUseCase = (): ScanIntegrationsForSyncUseCase =>
+  new ScanIntegrationsForSyncUseCase(
+    new ListSyncableIntegrationsUseCase(getIntegrationRepository()),
+    new BullMqSwaggerSyncQueue(getSwaggerSyncQueue())
+  );
+
+export const getRunSwaggerSyncJobUseCase = (): RunSwaggerSyncJobUseCase =>
+  new RunSwaggerSyncJobUseCase(getSwaggerSyncUseCase());
