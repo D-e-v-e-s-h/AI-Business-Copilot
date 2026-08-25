@@ -1,10 +1,17 @@
-import type { GraphState } from "../types/graph-state.js";
+import type { ConversationContextMessage, GraphState } from "../types/graph-state.js";
 
 export type AiWorkflowInput = {
   userMessage: string;
+  conversationId: string;
   companyId: string;
   applicationId: string;
   userId: string;
+  /**
+   * Prior messages of this conversation, oldest first (Chapter 8 "Conversation
+   * Memory"). Loaded by the Chat use case from Firestore — the permanent source
+   * of truth — never by the graph itself.
+   */
+  conversationContext: ConversationContextMessage[];
 };
 
 /**

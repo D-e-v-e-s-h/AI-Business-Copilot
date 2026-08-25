@@ -76,7 +76,7 @@ test("POST .../messages - scopes companyId/userId from the JWT and applicationId
     sendChatMessage: {
       execute: async (input) => {
         capturedInput = input;
-        return { message: "You have 3 orders pending." };
+        return { conversationId: "conv-1", messageId: "msg-2", message: "You have 3 orders pending." };
       }
     }
   });
@@ -89,7 +89,13 @@ test("POST .../messages - scopes companyId/userId from the JWT and applicationId
 
   assert.equal(response.status, 200);
   assert.equal(response.data.success, true);
-  assert.deepEqual(response.data.data, { message: "You have 3 orders pending." });
+  assert.deepEqual(response.data.data, {
+    conversationId: "conv-1",
+    messageId: "msg-2",
+    message: "You have 3 orders pending."
+  });
+  // No conversationId in the body means "start a new conversation" — the key is
+  // omitted entirely rather than passed as undefined.
   assert.deepEqual(capturedInput, {
     message: "What is my order status?",
     companyId: "company-1",
@@ -98,11 +104,54 @@ test("POST .../messages - scopes companyId/userId from the JWT and applicationId
   });
 });
 
+test("POST .../messages - forwards a body conversationId so the existing conversation is continued", async () => {
+  const app = express();
+  app.use(express.json());
+
+  let capturedInput: any;
+  mountRoute(app, {
+    sendChatMessage: {
+      execute: async (input) => {
+        capturedInput = input;
+        return { conversationId: "conv-1", messageId: "msg-4", message: "Still 3." };
+      }
+    }
+  });
+
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Employee" });
+  const response = await sendRequest(app, "/chat/applications/app-1/messages", {
+    token,
+    body: { message: "And now?", conversationId: "conv-1" }
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(capturedInput.conversationId, "conv-1");
+  assert.equal(response.data.data.conversationId, "conv-1");
+});
+
+test("POST .../messages - rejects a userId supplied in the body (ownership never comes from the client)", async () => {
+  const app = express();
+  app.use(express.json());
+
+  mountRoute(app, {
+    sendChatMessage: { execute: async () => ({ conversationId: "c", messageId: "m", message: "unused" }) }
+  });
+
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Employee" });
+  const response = await sendRequest(app, "/chat/applications/app-1/messages", {
+    token,
+    body: { message: "hi", userId: "someone-else" }
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(response.data.error.code, "VALIDATION_ERROR");
+});
+
 test("POST .../messages - rejects a companyId supplied in the body (unknown field)", async () => {
   const app = express();
   app.use(express.json());
 
-  mountRoute(app, { sendChatMessage: { execute: async () => ({ message: "unused" }) } });
+  mountRoute(app, { sendChatMessage: { execute: async () => ({ conversationId: "c", messageId: "m", message: "unused" }) } });
 
   const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Employee" });
   const response = await sendRequest(app, "/chat/applications/app-1/messages", {
@@ -126,7 +175,7 @@ test("POST .../messages - missing/invalid JWT returns 401 before authorization o
         return true;
       }
     },
-    sendChatMessage: { execute: async () => ({ message: "unused" }) }
+    sendChatMessage: { execute: async () => ({ conversationId: "c", messageId: "m", message: "unused" }) }
   });
 
   const response = await sendRequest(app, "/chat/applications/app-1/messages", { body: { message: "hi" } });
@@ -139,7 +188,7 @@ test("POST .../messages - insufficient permission returns 403 before validation 
   const app = express();
   app.use(express.json());
 
-  mountRoute(app, { checkPermission: alwaysDeny, sendChatMessage: { execute: async () => ({ message: "unused" }) } });
+  mountRoute(app, { checkPermission: alwaysDeny, sendChatMessage: { execute: async () => ({ conversationId: "c", messageId: "m", message: "unused" }) } });
 
   const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Employee" });
   const response = await sendRequest(app, "/chat/applications/app-1/messages", { token, body: { garbage: true } });
@@ -151,7 +200,7 @@ test("POST .../messages - empty message body returns 400 VALIDATION_ERROR", asyn
   const app = express();
   app.use(express.json());
 
-  mountRoute(app, { sendChatMessage: { execute: async () => ({ message: "unused" }) } });
+  mountRoute(app, { sendChatMessage: { execute: async () => ({ conversationId: "c", messageId: "m", message: "unused" }) } });
 
   const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Employee" });
   const response = await sendRequest(app, "/chat/applications/app-1/messages", { token, body: { message: "" } });

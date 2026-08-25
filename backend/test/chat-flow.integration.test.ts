@@ -4,7 +4,9 @@ import test from "node:test";
 import express from "express";
 
 import { AesGcmCredentialsCipher } from "../src/infrastructure/crypto/credentials-cipher.js";
+import { FirestoreConversationRepository } from "../src/infrastructure/firestore/repository/conversation.repository.js";
 import { FirestoreIntegrationRepository } from "../src/infrastructure/firestore/repository/integration.repository.js";
+import { FirestoreMessageRepository } from "../src/infrastructure/firestore/repository/message.repository.js";
 import { HttpToolExecutor } from "../src/infrastructure/api-client/http-tool-executor.js";
 import { LangGraphAiWorkflow } from "../src/infrastructure/llm/langgraph-ai-workflow.js";
 import { RedisToolRegistryRepository } from "../src/infrastructure/redis/tool-registry.repository.js";
@@ -135,7 +137,18 @@ const buildChatApp = async (harness: Harness = {}) => {
   // root wires them.
   const executeTool = new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor());
   const workflow = new LangGraphAiWorkflow(languageModel, new SearchToolsUseCase(toolRegistry), executeTool);
-  const sendChatMessage = new SendChatMessageUseCase(getIntegration, new RunAiWorkflowUseCase(workflow));
+
+  // Real M19 persistence over the same in-memory Firestore the integrations
+  // repository uses, so a chat turn writes conversations/messages exactly as it
+  // would in production.
+  const conversationRepository = new FirestoreConversationRepository(firestore);
+  const messageRepository = new FirestoreMessageRepository(firestore);
+  const sendChatMessage = new SendChatMessageUseCase(
+    getIntegration,
+    new RunAiWorkflowUseCase(workflow),
+    conversationRepository,
+    messageRepository
+  );
 
   const app = express();
   app.use(express.json());
@@ -148,18 +161,18 @@ const buildChatApp = async (harness: Harness = {}) => {
   );
   app.use(errorMiddleware);
 
-  return { app, customerApi, languageModel, firestore, redis };
+  return { app, customerApi, languageModel, firestore, redis, conversationRepository, messageRepository };
 };
 
 const ask = async (
   app: express.Express,
   message: string,
-  options: { applicationId?: string; claims?: Record<string, unknown> } = {}
+  options: { applicationId?: string; claims?: Record<string, unknown>; conversationId?: string } = {}
 ) =>
   request(app, `/api/chat/applications/${options.applicationId ?? "app-1"}/messages`, {
     method: "POST",
     token: await createToken(options.claims ?? { userId: "user-1", companyId: "company-1", role: "Employee" }),
-    body: { message }
+    body: { message, ...(options.conversationId ? { conversationId: options.conversationId } : {}) }
   });
 
 test("NO_TOOL: answers from the language model without touching the registry or the customer API", async () => {
@@ -174,11 +187,11 @@ test("NO_TOOL: answers from the language model without touching the registry or 
     const response = await ask(app, "What can you do?");
 
     assert.equal(response.status, 200);
-    assert.deepEqual(response.json, {
-      success: true,
-      message: "Message sent successfully",
-      data: { message: "I can answer that directly." }
-    });
+    assert.equal(response.json.success, true);
+    assert.equal(response.json.message, "Message sent successfully");
+    assert.equal(response.json.data.message, "I can answer that directly.");
+    assert.ok(response.json.data.conversationId, "the created conversation's id is returned");
+    assert.ok(response.json.data.messageId, "the persisted AI message's id is returned");
     assert.equal(customerApi.received.length, 0, "no tool should have been executed");
     assert.equal(languageModel.responseInputs[0]?.intent, "NO_TOOL");
     assert.equal(languageModel.responseInputs[0]?.selectedTool, null);

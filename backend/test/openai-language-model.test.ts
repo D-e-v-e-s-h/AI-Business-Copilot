@@ -108,6 +108,7 @@ test("generateResponse returns the trimmed text content without requesting JSON 
 
   const result = await model.generateResponse({
     userMessage: "check stock",
+    conversationContext: [],
     intent: "NO_TOOL",
     selectedTool: null,
     toolParameters: {},
@@ -126,6 +127,7 @@ test("generateResponse passes the executed tool result to OpenAI without leaking
 
   await model.generateResponse({
     userMessage: "check stock",
+    conversationContext: [],
     intent: "SINGLE_TOOL",
     selectedTool: {
       toolId: "tool-1",
@@ -160,6 +162,7 @@ test("generateResponse throws when OpenAI returns an empty response", async () =
   await assert.rejects(() =>
     model.generateResponse({
       userMessage: "hi",
+      conversationContext: [],
       intent: "NO_TOOL",
       selectedTool: null,
       toolParameters: {},
@@ -168,4 +171,30 @@ test("generateResponse throws when OpenAI returns an empty response", async () =
       toolExecutionFailed: false
     })
   );
+});
+
+test("generateResponse forwards the conversation context so the model can resolve references", async () => {
+  const client = fakeClient("Three, same as last month.");
+  const model = new OpenAiLanguageModel(client, "gpt-4o-mini");
+
+  await model.generateResponse({
+    userMessage: "And this month?",
+    conversationContext: [
+      { senderType: "USER", content: "How many orders last month?" },
+      { senderType: "AI", content: "Three." }
+    ],
+    intent: "NO_TOOL",
+    selectedTool: null,
+    toolParameters: {},
+    missingParameters: [],
+    toolResults: null,
+    toolExecutionFailed: false
+  });
+
+  const payload = JSON.parse(client.calls[0]!.messages[1]!.content) as Record<string, unknown>;
+
+  assert.deepEqual(payload.conversationContext, [
+    { senderType: "USER", content: "How many orders last month?" },
+    { senderType: "AI", content: "Three." }
+  ]);
 });

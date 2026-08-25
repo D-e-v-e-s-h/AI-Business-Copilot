@@ -23,7 +23,8 @@ export const sendChatMessageController = (sendChatMessage?: Pick<SendChatMessage
       message: body.message,
       companyId: user.companyId,
       applicationId: params.applicationId,
-      userId: user.userId
+      userId: user.userId,
+      ...(body.conversationId === undefined ? {} : { conversationId: body.conversationId })
     });
 
     response.status(200).json({

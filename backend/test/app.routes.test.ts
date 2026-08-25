@@ -39,7 +39,19 @@ const EXPECTED_ROUTES = {
   },
   "/api/chat": {
     router: chatRoutes,
-    routes: ["post /applications/:applicationId/messages"]
+    // The full frozen Chat API table: the send-message row on chatRoutes itself,
+    // plus the conversation and message rows contributed by the two sub-routers
+    // it mounts (Milestone 19).
+    routes: [
+      "post /applications/:applicationId/messages",
+      "get /conversations",
+      "get /conversations/:conversationId",
+      "patch /conversations/:conversationId",
+      "patch /conversations/:conversationId/archive",
+      "delete /conversations/:conversationId",
+      "get /conversations/:conversationId/messages",
+      "get /messages/:messageId"
+    ]
   },
   "/api/analytics": {
     router: analyticsRoutes,
@@ -53,16 +65,42 @@ const EXPECTED_ROUTES = {
 
 type RouterLayer = {
   route?: { path: string; methods: Record<string, boolean>; stack: unknown[] };
+  handle?: unknown;
 };
 
 const layersOf = (router: unknown): RouterLayer[] => (router as { stack: RouterLayer[] }).stack;
 
+/** A layer added by `.use(subRouter)` — its handler is itself a router with a stack. */
+const nestedRouterOf = (layer: RouterLayer): unknown =>
+  Array.isArray((layer.handle as { stack?: unknown } | undefined)?.stack) ? layer.handle : undefined;
+
+/**
+ * Every route a router exposes, including those contributed by sub-routers it
+ * mounts. The chat router mounts its conversation and message sub-routers at
+ * its own root, so their paths are already the full paths under `/api/chat`.
+ */
 const routeSignatures = (router: unknown): string[] =>
-  layersOf(router)
-    .filter((layer): layer is Required<RouterLayer> => Boolean(layer.route))
-    .flatMap((layer) =>
-      Object.keys(layer.route.methods).map((method) => `${method} ${layer.route.path}`)
-    );
+  layersOf(router).flatMap((layer) => {
+    if (layer.route) {
+      return Object.keys(layer.route.methods).map((method) => `${method} ${layer.route!.path}`);
+    }
+
+    const nested = nestedRouterOf(layer);
+
+    return nested ? routeSignatures(nested) : [];
+  });
+
+/** Every `route` layer of a router and of the sub-routers it mounts. */
+const routeLayers = (router: unknown): Array<Required<Pick<RouterLayer, "route">>> =>
+  layersOf(router).flatMap((layer) => {
+    if (layer.route) {
+      return [layer as Required<Pick<RouterLayer, "route">>];
+    }
+
+    const nested = nestedRouterOf(layer);
+
+    return nested ? routeLayers(nested) : [];
+  });
 
 /** Concrete request paths, one per mounted route, for the auth-boundary sweep. */
 const PROBE_PATHS: Array<[string, string]> = [
@@ -76,6 +114,13 @@ const PROBE_PATHS: Array<[string, string]> = [
   ["POST", "/api/integrations/int-1/test-connection"],
   ["POST", "/api/integrations/int-1/generate-tools"],
   ["POST", "/api/chat/applications/app-1/messages"],
+  ["GET", "/api/chat/conversations"],
+  ["GET", "/api/chat/conversations/conv-1"],
+  ["PATCH", "/api/chat/conversations/conv-1"],
+  ["PATCH", "/api/chat/conversations/conv-1/archive"],
+  ["DELETE", "/api/chat/conversations/conv-1"],
+  ["GET", "/api/chat/conversations/conv-1/messages"],
+  ["GET", "/api/chat/messages/msg-1"],
   ["GET", "/api/analytics"],
   ["GET", "/api/analytics/ana-1"],
   ["GET", "/api/analytics/application/app-1"],
@@ -102,17 +147,17 @@ test("every route runs authentication → authorization → validation → contr
     const layers = layersOf(router);
 
     // The router-level authenticateJwt() is registered with .use() before any
-    // route, so it is the first layer and carries no `route`.
+    // route, so it is the first layer and carries no `route`. Sub-routers are
+    // mounted after it and therefore inherit it — which is why they must not
+    // (and do not) register an authentication middleware of their own.
     assert.equal(layers[0]?.route, undefined, `${mountPath} does not authenticate before its first route`);
 
-    for (const layer of layers) {
-      if (layer.route) {
-        assert.equal(
-          layer.route.stack.length,
-          3,
-          `${mountPath} ${layer.route.path} should have exactly requirePermission → validateRequest → controller`
-        );
-      }
+    for (const layer of routeLayers(router)) {
+      assert.equal(
+        layer.route.stack.length,
+        3,
+        `${mountPath} ${layer.route.path} should have exactly requirePermission → validateRequest → controller`
+      );
     }
   }
 });

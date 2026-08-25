@@ -35,6 +35,39 @@ test("rejects unknown top-level fields", () => {
   assert.equal(result.success, false);
 });
 
+test("conversationId is optional — omitting it starts a new conversation", () => {
+  const result = sendMessageRequestSchema.safeParse({ message: "hi" });
+
+  assert.equal(result.success, true);
+  assert.equal(result.success && result.data.conversationId, undefined);
+});
+
+test("accepts a conversationId to continue an existing conversation", () => {
+  const result = sendMessageRequestSchema.safeParse({ message: "hi", conversationId: "conv-1" });
+
+  assert.equal(result.success, true);
+  assert.equal(result.success && result.data.conversationId, "conv-1");
+});
+
+test("rejects an empty, whitespace-only, or non-string conversationId", () => {
+  assert.equal(sendMessageRequestSchema.safeParse({ message: "hi", conversationId: "" }).success, false);
+  assert.equal(sendMessageRequestSchema.safeParse({ message: "hi", conversationId: "   " }).success, false);
+  assert.equal(sendMessageRequestSchema.safeParse({ message: "hi", conversationId: 42 }).success, false);
+  assert.equal(sendMessageRequestSchema.safeParse({ message: "hi", conversationId: null }).success, false);
+});
+
+test("a conversationId is trimmed like every other id", () => {
+  const result = sendMessageRequestSchema.safeParse({ message: "hi", conversationId: "  conv-1  " });
+
+  assert.equal(result.success && result.data.conversationId, "conv-1");
+});
+
+test("rejects a userId supplied alongside a conversationId (ownership is never client-supplied)", () => {
+  const result = sendMessageRequestSchema.safeParse({ message: "hi", conversationId: "conv-1", userId: "user-2" });
+
+  assert.equal(result.success, false);
+});
+
 test("accepts a valid applicationId route param", () => {
   assert.equal(applicationIdParamsSchema.safeParse({ applicationId: "app-1" }).success, true);
 });

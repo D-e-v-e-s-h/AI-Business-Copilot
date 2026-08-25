@@ -6,7 +6,12 @@ import type { AiWorkflowInput, AiWorkflowPort } from "../../modules/ai/graph/dom
 import type { ToolExecutionPort } from "../../modules/ai/graph/domain/ports/tool-execution.js";
 import type { ToolSearchPort } from "../../modules/ai/graph/domain/ports/tool-search.js";
 import { isFinalResponseValid } from "../../modules/ai/graph/domain/services/response-validator.service.js";
-import type { GraphError, GraphState, IntentType } from "../../modules/ai/graph/domain/types/graph-state.js";
+import type {
+  ConversationContextMessage,
+  GraphError,
+  GraphState,
+  IntentType
+} from "../../modules/ai/graph/domain/types/graph-state.js";
 import type { Tool } from "../../modules/ai/tools/domain/entities/tool.entity.js";
 import { findMissingRequiredParameters } from "../../modules/ai/tools/domain/services/required-parameter.service.js";
 
@@ -19,9 +24,17 @@ const errorMessage = (error: unknown): string => (error instanceof Error ? error
  */
 const WorkflowAnnotation = Annotation.Root({
   userMessage: Annotation<string>,
+  conversationId: Annotation<string>,
   companyId: Annotation<string>,
   applicationId: Annotation<string>,
   userId: Annotation<string>,
+
+  /**
+   * Read-only for the graph: loaded by the Chat use case before the workflow
+   * starts and never written by a node — Chapter 8 keeps conversation
+   * persistence in the Chat service, not in LangGraph.
+   */
+  conversationContext: Annotation<ConversationContextMessage[]>({ reducer: (_left, right) => right, default: () => [] }),
 
   intent: Annotation<IntentType | null>({ reducer: (_left, right) => right, default: () => null }),
   toolCandidates: Annotation<Tool[]>({ reducer: (_left, right) => right, default: () => [] }),
@@ -173,6 +186,7 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     try {
       const finalResponse = await languageModel.generateResponse({
         userMessage: state.userMessage,
+        conversationContext: state.conversationContext,
         intent: state.intent ?? "NO_TOOL",
         selectedTool: state.selectedTools[0] ?? null,
         toolParameters: state.toolParameters,
@@ -277,9 +291,11 @@ export class LangGraphAiWorkflow implements AiWorkflowPort {
   public async run(input: AiWorkflowInput): Promise<GraphState> {
     const initialState: InternalState = {
       userMessage: input.userMessage,
+      conversationId: input.conversationId,
       companyId: input.companyId,
       applicationId: input.applicationId,
       userId: input.userId,
+      conversationContext: input.conversationContext,
       intent: null,
       toolCandidates: [],
       selectedTools: [],
@@ -296,9 +312,11 @@ export class LangGraphAiWorkflow implements AiWorkflowPort {
 
     return {
       userMessage: result.userMessage,
+      conversationId: result.conversationId,
       companyId: result.companyId,
       applicationId: result.applicationId,
       userId: result.userId,
+      conversationContext: result.conversationContext,
       intent: result.intent,
       selectedTools: result.selectedTools,
       toolParameters: result.toolParameters,

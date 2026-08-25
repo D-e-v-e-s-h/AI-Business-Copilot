@@ -7,20 +7,26 @@ import { RunAiWorkflowUseCase } from "../src/modules/ai/graph/usecase/run-ai-wor
 
 const baseInput: AiWorkflowInput = {
   userMessage: "What is my order status?",
+  conversationId: "conv-1",
   companyId: "company-1",
   applicationId: "app-1",
-  userId: "user-1"
+  userId: "user-1",
+  conversationContext: []
 };
 
 const baseState: GraphState = {
   userMessage: baseInput.userMessage,
+  conversationId: baseInput.conversationId,
   companyId: baseInput.companyId,
   applicationId: baseInput.applicationId,
   userId: baseInput.userId,
+  conversationContext: [],
   intent: "NO_TOOL",
   selectedTools: [],
   toolParameters: {},
   missingParameters: [],
+  toolResults: null,
+  toolExecutionFailed: false,
   finalResponse: "Here is your answer.",
   retryCount: 0,
   errors: []

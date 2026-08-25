@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 18 — Swagger Change Detection / Sync**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 19 — Conversation & Message Persistence**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M18)
+## Implemented modules (M1–M19)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -80,6 +80,31 @@ Two separate planes that never mix:
 | **BullMQ / cron report scheduling** | 16 | Per-timezone due check, deduplicated queue jobs, bounded-retry worker driving Milestone 15 |
 | **Integration verification** | 17 | Cross-module integration tests through the real `app.ts`, route files and module chains; two Chapter 9 error-contract conformance fixes |
 | **Swagger change detection / sync** | 18 | Six-hourly cron that re-hashes every syncable integration's Swagger and regenerates tools only when it changed; deterministic tool IDs |
+| **Conversation & message persistence** | 19 | Chat turns are stored in Firestore; conversation context feeds the workflow; the full Chat REST surface (list/get/update/archive/soft-delete conversations, read messages) |
+
+### Conversation & message persistence (Milestone 19)
+
+```
+POST /api/chat/applications/:applicationId/messages
+    → validate application (company-scoped)
+    → conversationId supplied? continue it (must be owned, same application, ACTIVE) : create a new conversation
+    → save USER message (Firestore)
+    → load the 20 most recent messages as conversation context
+    → LangGraph (reasoning only — it neither reads nor writes the database)
+    → save AI message (COMPLETED, or FAILED if the workflow failed)
+    → update conversation lastMessageAt
+    → return { conversationId, messageId, message }
+```
+
+- **Two top-level Firestore collections**, `conversations` and `messages`, with the frozen field sets. Messages are their own collection (not a subcollection) and each carries its own `conversationId`.
+- **Conversations are user-owned.** Every read and write is scoped by `companyId` **and** `userId`, enforced in the repositories rather than only in the use cases, and the send path additionally requires the conversation's `applicationId` to match the route. A conversation belonging to another user, another company, another application, or one that was soft-deleted all produce the same `404 NOT_FOUND`, so no probe can tell them apart.
+- **Persistence lives in the Chat use cases, not in LangGraph** (Chapter 8 "Responsibility Separation"). The graph carries `conversationId` and `conversationContext` through its state but never writes them; the context is loaded from Firestore — the permanent source of truth — before the workflow starts and is passed to response generation.
+- **Titles are generated deterministically** from the first user message (whitespace-normalised, cut on a word boundary at 60 characters). No extra OpenAI call is spent naming a conversation.
+- **Ordering.** The frozen collection has no sequence field, so messages sort by `createdAt` with `messageId` as a deterministic tie-breaker; the send path additionally guarantees an AI reply's timestamp is strictly later than the user message it answers. Message history is returned oldest-first; the conversation list is ordered by `lastMessageAt`, most recent activity first. Renaming a conversation does not count as activity and does not reorder the list.
+- **Failures are recorded, not swallowed.** A workflow that throws or returns no answer still persists the user message plus an AI message with `status: FAILED` and a fixed, safe content string — the underlying error text is never written to Firestore — and then propagates the error. (A failing *node* inside the graph is different: Milestone 11 degrades it to the frozen fallback answer, which is a successful turn and is stored as `COMPLETED`.)
+- **Soft delete is a status transition** (`DELETED`), not a `deletedAt` field. The documents survive, but the conversation and every one of its messages disappear from all read paths, including `GET /messages/:messageId`. Archiving (`ARCHIVED`) is separate: an archived conversation stays fully readable — listed, opened, renamed, deleted — but is **closed to new messages**. Sending into one is the same 404 as sending into a missing conversation, and the attempt never reactivates it; the client starts a new conversation instead.
+- **The conversation listing is per-application.** `applicationId` is a required query parameter, so a listing is scoped by `companyId` + `userId` + `applicationId` — "one conversation belongs to exactly one application", and a chat client only ever looks at one at a time. The excalidraw defines no query contract for this row and delegates the choice ("Each module will define its own allowed query parameters using Zod").
+- **Response DTOs omit `companyId`, `userId`, and a message's `metadata`** — the ownership keys tell the caller nothing it does not already know, and `metadata` is debug-only workflow state (intent, retry count) that must not become a de-facto API. Tool *identifiers* are exposed via `toolsUsed`; the customer API response itself is never stored.
 
 ### Swagger change detection (Milestone 18)
 
@@ -206,6 +231,15 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 | Method | Path | Permission |
 |---|---|---|
 | POST | `/applications/:applicationId/messages` | `chat:conversation:create` |
+| GET | `/conversations?applicationId=&page=&limit=` | `chat:conversation:view` |
+| GET | `/conversations/:conversationId` | `chat:conversation:view` |
+| PATCH | `/conversations/:conversationId` | `chat:conversation:update` |
+| PATCH | `/conversations/:conversationId/archive` | `chat:conversation:update` |
+| DELETE | `/conversations/:conversationId` | `chat:conversation:delete` |
+| GET | `/conversations/:conversationId/messages?page=&limit=` | `chat:conversation:view` |
+| GET | `/messages/:messageId` | `chat:conversation:view` |
+
+`POST .../messages` takes `{ message, conversationId? }` — omitting `conversationId` starts a new conversation, supplying it continues that one — and returns `{ conversationId, messageId, message }`. `companyId` and `userId` always come from the JWT and are rejected if sent in the body.
 
 **Analytics** — `/api/analytics`
 
@@ -267,7 +301,7 @@ src/
 │   ├── ai/tools/      Tool Registry + Tool Execution
 │   ├── ai-permissions/
 │   ├── analytics/
-│   ├── chat/
+│   ├── chat/          Send message + conversation/ and message/ submodules
 │   ├── integrations/
 │   ├── report-settings/
 │   └── reports/       Report generation (internal)
@@ -328,20 +362,21 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **640 tests, all passing** as of Milestone 18.
+Uses the built-in Node test runner via `tsx`. **760 tests, all passing** as of Milestone 19.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Integration tests (Milestone 17)
+### Integration tests (Milestones 17 and 19)
 
-Four suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
+These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
 | Suite | Boundary verified |
 |---|---|
 | `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `authenticateJwt → requirePermission → validateRequest → controller`, and every route answers the standard 401 envelope unauthenticated |
 | `chat-flow.integration.test.ts` | HTTP → chat use case → integration lookup → LangGraph → Tool Registry → tool execution → customer API → response generation/validation |
+| `chat-persistence.integration.test.ts` | HTTP → chat use case → real Firestore conversation/message repositories → LangGraph → persisted AI reply → read back through the conversation and message REST APIs; multi-turn context, ownership isolation, archive, soft delete and failure handling |
 | `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
 | `scheduled-report-flow.integration.test.ts` | Scheduler → `BullMqReportQueue` → queue → worker processor → `RunReportJobUseCase` → `GenerateReportUseCase` |
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
@@ -352,12 +387,11 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–18 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
+Milestones 1–19 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
 - **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
-- Conversation and message persistence (chat currently returns a response without storing it)
 - WebSocket / streaming chat
 - Hybrid keyword + vector tool search (search is currently keyword-based)
 - `MULTI_TOOL` intent — reserved for version 2

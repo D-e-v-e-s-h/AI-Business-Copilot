@@ -14,17 +14,36 @@ export type GraphError = {
 };
 
 /**
+ * One prior message handed to the workflow as conversation context.
+ *
+ * Deliberately a minimal structural shape rather than the Chat module's
+ * `Message` entity: Chapter 8's frozen GraphState types this field as
+ * `Message[]`, but importing that entity would point `modules/ai/graph` at
+ * `modules/chat` — the wrong direction (Chat is the graph's caller) and a
+ * cycle. The workflow needs nothing beyond who said what, and the Chat use
+ * case maps its entities onto this on the way in.
+ */
+export type ConversationContextMessage = {
+  senderType: "USER" | "AI";
+  content: string;
+};
+
+/**
  * Temporary per-request workflow state (Chapter 8 "GraphState" / Excalidraw
- * "Graph State"), trimmed to what the workflow actually uses. conversationId
- * and conversationContext are intentionally omitted: conversation persistence
- * belongs to a future Conversation/Message module and no such entity exists
- * yet.
+ * "Graph State"), trimmed to what the workflow actually uses. `conversationId`
+ * and `conversationContext` are carried but never written by the graph: Chapter
+ * 8's "Responsibility Separation" puts database operations and conversation
+ * retrieval in the Chat service, so the Chat use case loads the history and the
+ * graph only reasons over it.
  */
 export type GraphState = {
   userMessage: string;
+  conversationId: string;
   companyId: string;
   applicationId: string;
   userId: string;
+
+  conversationContext: ConversationContextMessage[];
 
   intent: IntentType | null;
   selectedTools: Tool[];

@@ -20,9 +20,11 @@ import type { ExecuteToolInput } from "../src/modules/ai/tools/usecase/execute-t
 
 const baseInput: AiWorkflowInput = {
   userMessage: "What is my order status?",
+  conversationId: "conv-1",
   companyId: "company-1",
   applicationId: "app-1",
-  userId: "user-1"
+  userId: "user-1",
+  conversationContext: []
 };
 
 const tool: Tool = {
@@ -341,4 +343,20 @@ test("preserves companyId, applicationId, and userId from the input through to t
   assert.equal(result.applicationId, "app-1");
   assert.equal(result.userId, "user-1");
   assert.equal(result.userMessage, baseInput.userMessage);
+});
+
+test("conversation context is carried through the graph to response generation, unchanged", async () => {
+  const languageModel = fakeLanguageModel();
+  const workflow = new LangGraphAiWorkflow(languageModel, fakeToolSearch([]), fakeToolExecution());
+  const conversationContext = [
+    { senderType: "USER" as const, content: "How many orders last month?" },
+    { senderType: "AI" as const, content: "Three." }
+  ];
+
+  const result = await workflow.run({ ...baseInput, conversationId: "conv-9", conversationContext });
+
+  assert.deepEqual(languageModel.generateResponseCalls[0]?.conversationContext, conversationContext);
+  // The graph never writes conversation state — persistence stays in the Chat service.
+  assert.equal(result.conversationId, "conv-9");
+  assert.deepEqual(result.conversationContext, conversationContext);
 });
