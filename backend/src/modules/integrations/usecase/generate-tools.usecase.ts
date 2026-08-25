@@ -1,4 +1,5 @@
 import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
+import type { Notifier } from "../../notifications/domain/ports/notifier.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { GeneratedTool } from "../domain/entities/generated-tool.entity.js";
@@ -16,9 +17,10 @@ export type GenerateToolsResult = {
 /**
  * Generate Tools → Download Swagger → Validate OpenAPI → Generate LangGraph Tools
  * → Store Tools (Redis) → Generate Swagger Hash → Update Integration (Status =
- * ACTIVE) → Create Activity Log — Architecture_Design.excalidraw "Integration
- * Sequence Diagram". The activity log step landed in Milestone 20; the
- * notification step is still deferred (no notifications module exists).
+ * ACTIVE) → Create Activity Log → Create Notification — Architecture_Design.
+ * excalidraw "Integration Sequence Diagram". The activity log step landed in
+ * Milestone 20 and the notification step in Milestone 21, so this flow is now
+ * implemented end to end.
  *
  * This is the *explicit user action*, so it always regenerates: the owner
  * clicking "Generate Tools" is an instruction, not a question, and the stored
@@ -34,7 +36,8 @@ export class GenerateToolsUseCase {
     private readonly integrationRepository: IntegrationRepository,
     swaggerFetcher: SwaggerFetcher,
     toolCacheRepository: ToolCacheRepository,
-    private readonly activityLogger?: ActivityLogger
+    private readonly activityLogger?: ActivityLogger,
+    private readonly notifier?: Notifier
   ) {
     this.pipeline = new SwaggerToolPipeline(swaggerFetcher, toolCacheRepository);
   }
@@ -81,6 +84,23 @@ export class GenerateToolsUseCase {
         toolCount: tools.length,
         status: updated.status
       }
+    });
+
+    // Excalidraw notification trigger table: "Tools Generated → Notify the user
+    // that AI tools are ready", and the "Create Notification" node the
+    // Integration Sequence Diagram places right after "Create Activity Log".
+    // Milestone 21 decision D1 — the recipient is the acting user, so only this
+    // explicit user action notifies; the Milestone 18 scheduled sync regenerates
+    // tools with no user present and its notification stays deferred (decision
+    // D3) along with its activity log (decision D8).
+    //
+    // The tool *count* is mentioned, never the tools themselves — their
+    // endpoints describe the customer's API surface, the same rule as the audit
+    // metadata above.
+    await this.notifier?.notify({
+      companyId: updated.companyId,
+      userId,
+      message: `AI tools are ready for "${updated.applicationName}" — ${tools.length} tools were generated.`
     });
 
     return { integration: updated, tools };

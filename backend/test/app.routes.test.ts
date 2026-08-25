@@ -6,6 +6,7 @@ import { activityLogRoutes } from "../src/modules/activity-logs/routes/activity-
 import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
 import { chatRoutes } from "../src/modules/chat/routes/chat.routes.js";
 import { integrationRoutes } from "../src/modules/integrations/routes/integration.routes.js";
+import { notificationRoutes } from "../src/modules/notifications/routes/notification.routes.js";
 import { reportSettingsRoutes } from "../src/modules/report-settings/routes/report-settings.routes.js";
 import { request } from "./helpers/http.js";
 
@@ -69,6 +70,21 @@ const EXPECTED_ROUTES = {
   "/api/activity-logs": {
     router: activityLogRoutes,
     routes: ["get /", "get /:activityLogId"]
+  },
+  // Milestone 21. Exactly the six rows of the frozen NOTIFICATION APIs table —
+  // notifications are created by business operations through an internal port,
+  // never by a client, so there is deliberately no POST here for this assertion
+  // to find.
+  "/api/notifications": {
+    router: notificationRoutes,
+    routes: [
+      "get /",
+      "get /:notificationId",
+      "patch /:notificationId/read",
+      "patch /read-all",
+      "delete /:notificationId",
+      "delete /"
+    ]
   }
 } as const;
 
@@ -137,7 +153,13 @@ const PROBE_PATHS: Array<[string, string]> = [
   ["GET", "/api/report-settings/app-1"],
   ["PATCH", "/api/report-settings/rs-1"],
   ["GET", "/api/activity-logs"],
-  ["GET", "/api/activity-logs/log-1"]
+  ["GET", "/api/activity-logs/log-1"],
+  ["GET", "/api/notifications"],
+  ["GET", "/api/notifications/not-1"],
+  ["PATCH", "/api/notifications/not-1/read"],
+  ["PATCH", "/api/notifications/read-all"],
+  ["DELETE", "/api/notifications/not-1"],
+  ["DELETE", "/api/notifications"]
 ];
 
 test("app.ts mounts exactly the frozen REST surface — no unintended routes", () => {

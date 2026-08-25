@@ -2,9 +2,10 @@
  * One in-memory stand-in for Firestore, shared by the Milestone 17 integration
  * tests.
  *
- * The three Firestore repositories each declare their own narrow structural
- * client interface (integrations and report_settings need only `"=="`,
- * analytics also needs `">="`/`"<="`). This fake implements the superset, so a
+ * Each Firestore repository declares its own narrow structural client interface
+ * (integrations and report_settings need only `"=="`, analytics and activity
+ * logs also need `">="`/`"<="`, notifications additionally need document
+ * `delete()`). This fake implements the superset, so a
  * single instance can back several repositories at once — which is the point:
  * an integration test needs the Reports pipeline and the Analytics read APIs to
  * be looking at the same store, exactly as they would in production.
@@ -52,6 +53,12 @@ class FakeCollection {
         const data = this.documents.get(id);
 
         return { exists: data !== undefined, data: () => (data ? clone(data) : undefined) };
+      },
+      // Milestone 21: the notifications repository is the only one that hard
+      // deletes (decision D6). Firestore's own `delete()` is a no-op on a
+      // missing document, so this mirrors that rather than throwing.
+      delete: async (): Promise<void> => {
+        this.documents.delete(id);
       }
     };
   }

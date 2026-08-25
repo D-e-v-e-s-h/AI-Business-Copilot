@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
+import type { Notifier } from "../../notifications/domain/ports/notifier.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type {
@@ -27,14 +28,16 @@ export type CreateIntegrationInput = {
 
 export class CreateIntegrationUseCase {
   /**
-   * `activityLogger` is optional so the many existing tests that exercise only
-   * the business rules can keep constructing this use case with a repository
-   * alone; the composition root always supplies it. Recording never throws
-   * (Milestone 20 decision D5), so no call below needs a `try`/`catch`.
+   * `activityLogger` and `notifier` are optional so the many existing tests that
+   * exercise only the business rules can keep constructing this use case with a
+   * repository alone; the composition root always supplies both. Neither
+   * recording nor notifying ever throws (Milestone 20 decision D5, Milestone 21),
+   * so no call below needs a `try`/`catch`.
    */
   public constructor(
     private readonly integrationRepository: IntegrationRepository,
-    private readonly activityLogger?: ActivityLogger
+    private readonly activityLogger?: ActivityLogger,
+    private readonly notifier?: Notifier
   ) {}
 
   public async execute(input: CreateIntegrationInput): Promise<Integration> {
@@ -85,6 +88,23 @@ export class CreateIntegrationUseCase {
         applicationType: integration.applicationType,
         status: integration.status
       }
+    });
+
+    // Excalidraw notification trigger table: "Integration Created → Create a
+    // success/failure notification." Milestone 21 decision D1 — the recipient is
+    // the acting user from the verified JWT, the same identity the activity log
+    // records above. Only the success half is emitted: the notification is
+    // created after the write has already succeeded, so a failed create produces
+    // no notification rather than a misleading one (the FAILURE type stays
+    // declared but unassigned, as Milestone 20 did with FAILURE and Milestone 18
+    // with FAILED).
+    //
+    // The message carries the application's name only — never `credentials`,
+    // `baseApiUrl` or `swaggerUrl`, matching the audit metadata rule above.
+    await this.notifier?.notify({
+      companyId: integration.companyId,
+      userId: input.userId,
+      message: `Integration "${integration.applicationName}" was created successfully.`
     });
 
     return integration;

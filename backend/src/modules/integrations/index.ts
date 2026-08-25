@@ -9,6 +9,7 @@ import { BullMqSwaggerSyncQueue } from "../../infrastructure/queue/swagger-sync-
 import { redis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import { getActivityLogger } from "../activity-logs/index.js";
+import { getNotifier } from "../notifications/index.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
 import type { IntegrationRepository } from "./domain/repository/integration.repository.js";
 import type { SwaggerFetcher } from "./domain/repository/swagger-fetcher.js";
@@ -72,7 +73,7 @@ const getToolCacheRepository = (): ToolCacheRepository => {
 };
 
 export const getCreateIntegrationUseCase = (): CreateIntegrationUseCase =>
-  new CreateIntegrationUseCase(getIntegrationRepository(), getActivityLogger());
+  new CreateIntegrationUseCase(getIntegrationRepository(), getActivityLogger(), getNotifier());
 
 export const getListIntegrationsUseCase = (): ListIntegrationsUseCase =>
   new ListIntegrationsUseCase(getIntegrationRepository());
@@ -95,7 +96,13 @@ export const getTestConnectionUseCase = (): TestConnectionUseCase =>
   new TestConnectionUseCase(getIntegrationRepository(), getConnectionTester());
 
 export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
-  new GenerateToolsUseCase(getIntegrationRepository(), getSwaggerFetcher(), getToolCacheRepository(), getActivityLogger());
+  new GenerateToolsUseCase(
+    getIntegrationRepository(),
+    getSwaggerFetcher(),
+    getToolCacheRepository(),
+    getActivityLogger(),
+    getNotifier()
+  );
 
 /**
  * Milestone 18 — Swagger change detection.
