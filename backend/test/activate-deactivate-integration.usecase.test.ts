@@ -44,7 +44,7 @@ test("ActivateIntegrationUseCase sets status to ACTIVE", async () => {
   const repository = fakeRepository(baseIntegration);
   const useCase = new ActivateIntegrationUseCase(repository);
 
-  const result = await useCase.execute("company-1", "int-1");
+  const result = await useCase.execute("company-1", "int-1", "user-1");
 
   assert.equal(result.status, "ACTIVE");
   assert.deepEqual(repository.updated, [result]);
@@ -54,7 +54,7 @@ test("ActivateIntegrationUseCase throws 404 NOT_FOUND when the integration does 
   const useCase = new ActivateIntegrationUseCase(fakeRepository(null));
 
   await assert.rejects(
-    () => useCase.execute("company-1", "missing"),
+    () => useCase.execute("company-1", "missing", "user-1"),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 404);
       return true;
@@ -66,7 +66,7 @@ test("DeactivateIntegrationUseCase sets status to INACTIVE", async () => {
   const repository = fakeRepository({ ...baseIntegration, status: "ACTIVE" });
   const useCase = new DeactivateIntegrationUseCase(repository);
 
-  const result = await useCase.execute("company-1", "int-1");
+  const result = await useCase.execute("company-1", "int-1", "user-1");
 
   assert.equal(result.status, "INACTIVE");
   assert.deepEqual(repository.updated, [result]);
@@ -76,7 +76,7 @@ test("DeactivateIntegrationUseCase throws 404 NOT_FOUND when the integration doe
   const useCase = new DeactivateIntegrationUseCase(fakeRepository(null));
 
   await assert.rejects(
-    () => useCase.execute("company-1", "missing"),
+    () => useCase.execute("company-1", "missing", "user-1"),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 404);
       return true;

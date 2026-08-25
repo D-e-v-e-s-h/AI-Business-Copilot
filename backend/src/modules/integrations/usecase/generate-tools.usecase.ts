@@ -1,3 +1,4 @@
+import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { GeneratedTool } from "../domain/entities/generated-tool.entity.js";
@@ -15,8 +16,9 @@ export type GenerateToolsResult = {
 /**
  * Generate Tools → Download Swagger → Validate OpenAPI → Generate LangGraph Tools
  * → Store Tools (Redis) → Generate Swagger Hash → Update Integration (Status =
- * ACTIVE) — Architecture_Design.excalidraw "Integration Sequence Diagram".
- * Activity log / notification steps are out of scope for this milestone.
+ * ACTIVE) → Create Activity Log — Architecture_Design.excalidraw "Integration
+ * Sequence Diagram". The activity log step landed in Milestone 20; the
+ * notification step is still deferred (no notifications module exists).
  *
  * This is the *explicit user action*, so it always regenerates: the owner
  * clicking "Generate Tools" is an instruction, not a question, and the stored
@@ -31,12 +33,13 @@ export class GenerateToolsUseCase {
   public constructor(
     private readonly integrationRepository: IntegrationRepository,
     swaggerFetcher: SwaggerFetcher,
-    toolCacheRepository: ToolCacheRepository
+    toolCacheRepository: ToolCacheRepository,
+    private readonly activityLogger?: ActivityLogger
   ) {
     this.pipeline = new SwaggerToolPipeline(swaggerFetcher, toolCacheRepository);
   }
 
-  public async execute(companyId: string, integrationId: string): Promise<GenerateToolsResult> {
+  public async execute(companyId: string, integrationId: string, userId: string): Promise<GenerateToolsResult> {
     const integration = await this.integrationRepository.findById(companyId, integrationId);
 
     if (!integration) {
@@ -56,6 +59,29 @@ export class GenerateToolsUseCase {
     };
 
     await this.integrationRepository.update(updated);
+
+    // Excalidraw trigger table: "Tools Generated → Create activity log", and
+    // the "Create Activity Log" node the Integration Sequence Diagram places
+    // right after "Update Integration (Status = ACTIVE)" — the step Milestone 9
+    // deferred. Only the *explicit user action* is logged here; the Milestone 18
+    // scheduled Swagger sync regenerates tools with no user present and its own
+    // deferred log node, which stays out of scope.
+    //
+    // The tool *count* is recorded, never the tools themselves: their endpoints
+    // and parameters describe the customer's API surface and do not belong in
+    // an audit document (decision D4).
+    await this.activityLogger?.record({
+      companyId: updated.companyId,
+      userId,
+      action: "GENERATE",
+      resource: "TOOL",
+      resourceId: updated.integrationId,
+      metadata: {
+        applicationName: updated.applicationName,
+        toolCount: tools.length,
+        status: updated.status
+      }
+    });
 
     return { integration: updated, tools };
   }

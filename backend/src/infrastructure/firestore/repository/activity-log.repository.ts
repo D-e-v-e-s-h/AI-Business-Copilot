@@ -1,0 +1,127 @@
+import type { ActivityLog } from "../../../modules/activity-logs/domain/entities/activity-log.entity.js";
+import type {
+  ActivityLogRepository,
+  ListActivityLogsFilter,
+  ListActivityLogsResult
+} from "../../../modules/activity-logs/domain/repository/activity-log.repository.js";
+import { toCreatedAtRange } from "../../../modules/activity-logs/domain/services/activity-log-range.service.js";
+
+const ACTIVITY_LOGS_COLLECTION = "activity_logs";
+
+export interface ActivityLogFirestoreDocumentSnapshot {
+  exists: boolean;
+  data(): Record<string, unknown> | undefined;
+}
+
+export interface ActivityLogFirestoreQuerySnapshot {
+  docs: ReadonlyArray<ActivityLogFirestoreDocumentSnapshot>;
+}
+
+export interface ActivityLogFirestoreDocumentRef {
+  set(data: Record<string, unknown>): Promise<unknown>;
+  get(): Promise<ActivityLogFirestoreDocumentSnapshot>;
+}
+
+export interface ActivityLogFirestoreQuery {
+  where(field: string, op: "==" | ">=" | "<=", value: unknown): ActivityLogFirestoreQuery;
+  get(): Promise<ActivityLogFirestoreQuerySnapshot>;
+}
+
+export interface ActivityLogFirestoreCollection extends ActivityLogFirestoreQuery {
+  doc(id: string): ActivityLogFirestoreDocumentRef;
+}
+
+export interface ActivityLogFirestoreClient {
+  collection(name: string): ActivityLogFirestoreCollection;
+}
+
+/**
+ * Firestore-backed ActivityLogRepository over the `activity_logs` collection.
+ *
+ * Every filter the frozen query contract defines is pushed into the Firestore
+ * query itself — including the date range, which is translated from calendar
+ * dates to `createdAt` timestamp bounds first (see `toCreatedAtRange`). They
+ * compose, matching the Excalidraw's "These can also be combined."
+ *
+ * `companyId` is the first `where` on both reads and is never optional, so
+ * tenant isolation holds even if a caller passed no filters at all.
+ *
+ * Sorting (newest first) and pagination are done in memory, following the
+ * established `FirestoreAnalyticsRepository` / `FirestoreIntegrationRepository`
+ * pattern — the same narrow structural client interface, and no composite index
+ * requirement introduced.
+ */
+export class FirestoreActivityLogRepository implements ActivityLogRepository {
+  public constructor(private readonly firestoreClient: ActivityLogFirestoreClient) {}
+
+  public async save(activityLog: ActivityLog): Promise<void> {
+    await this.firestoreClient.collection(ACTIVITY_LOGS_COLLECTION).doc(activityLog.activityLogId).set({ ...activityLog });
+  }
+
+  public async findById(companyId: string, activityLogId: string): Promise<ActivityLog | null> {
+    const snapshot = await this.firestoreClient.collection(ACTIVITY_LOGS_COLLECTION).doc(activityLogId).get();
+
+    if (!snapshot.exists) {
+      return null;
+    }
+
+    const data = snapshot.data();
+
+    // A log belonging to another company reads as absent, so the use case's 404
+    // is indistinguishable from "does not exist".
+    if (!data || data.companyId !== companyId) {
+      return null;
+    }
+
+    return this.toEntity(data);
+  }
+
+  public async listByCompany(companyId: string, filter: ListActivityLogsFilter): Promise<ListActivityLogsResult> {
+    let query: ActivityLogFirestoreQuery = this.firestoreClient
+      .collection(ACTIVITY_LOGS_COLLECTION)
+      .where("companyId", "==", companyId);
+
+    if (filter.userId) {
+      query = query.where("userId", "==", filter.userId);
+    }
+
+    if (filter.action) {
+      query = query.where("action", "==", filter.action);
+    }
+
+    if (filter.resource) {
+      query = query.where("resource", "==", filter.resource);
+    }
+
+    const { fromTimestamp, toTimestamp } = toCreatedAtRange(filter.from, filter.to);
+
+    if (fromTimestamp) {
+      query = query.where("createdAt", ">=", fromTimestamp);
+    }
+
+    if (toTimestamp) {
+      query = query.where("createdAt", "<=", toTimestamp);
+    }
+
+    const snapshot = await query.get();
+    const entities = snapshot.docs
+      .map((doc) => doc.data())
+      .filter((data): data is Record<string, unknown> => Boolean(data))
+      .map((data) => this.toEntity(data));
+
+    // Newest first: an audit reader wants the most recent activity on page 1.
+    // `activityLogId` breaks ties deterministically, so pagination cannot show
+    // or skip the same document twice when timestamps collide — the same
+    // reasoning as Milestone 19's message ordering.
+    entities.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.activityLogId.localeCompare(a.activityLogId));
+
+    const total = entities.length;
+    const start = (filter.page - 1) * filter.limit;
+
+    return { items: entities.slice(start, start + filter.limit), total };
+  }
+
+  private toEntity(data: Record<string, unknown>): ActivityLog {
+    return data as unknown as ActivityLog;
+  }
+}

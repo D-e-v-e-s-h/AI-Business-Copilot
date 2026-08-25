@@ -1,5 +1,6 @@
 import express from "express";
 
+import { activityLogRoutes } from "./modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "./modules/analytics/routes/analytics.routes.js";
 import { chatRoutes } from "./modules/chat/routes/chat.routes.js";
 import { integrationRoutes } from "./modules/integrations/routes/integration.routes.js";
@@ -17,6 +18,7 @@ app.use("/api/integrations", integrationRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/report-settings", reportSettingsRoutes);
+app.use("/api/activity-logs", activityLogRoutes);
 
 // Terminal not-found handler. Without it Express falls back to its built-in
 // finalhandler, which answers an unmatched path with an HTML error page — so a

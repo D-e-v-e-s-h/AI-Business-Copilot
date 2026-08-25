@@ -5,6 +5,7 @@ import { getReportQueue } from "../../infrastructure/queue/client.js";
 import { BullMqReportQueue } from "../../infrastructure/queue/report-queue.js";
 import { ChartJsChartRenderer } from "../../infrastructure/reports/chartjs-chart-renderer.js";
 import { PdfKitReportRenderer } from "../../infrastructure/reports/pdfkit-report-renderer.js";
+import { getActivityLogger } from "../activity-logs/index.js";
 import { getSaveAnalyticsSnapshotUseCase } from "../analytics/index.js";
 import { getExecuteToolUseCase, getGetToolByIdUseCase } from "../ai/tools/index.js";
 import { getGetIntegrationUseCase } from "../integrations/index.js";
@@ -64,7 +65,8 @@ export const getGenerateReportUseCase = (): GenerateReportUseCase =>
     getReportNarrator(),
     getPdfRenderer(),
     getSaveAnalyticsSnapshotUseCase(),
-    getGetIntegrationUseCase()
+    getGetIntegrationUseCase(),
+    getActivityLogger()
   );
 
 /**

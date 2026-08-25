@@ -1,3 +1,5 @@
+import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
+import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import type { Analytics } from "../../analytics/domain/entities/analytics.entity.js";
 import type {
   ReportSectionKey,
@@ -60,8 +62,9 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const NARRATIVE_FALLBACK = "A business summary could not be generated for this report.";
 
 /**
- * Architecture_Design.excalidraw "Report Generation Flow", minus the parts this
- * milestone excludes (scheduling, WhatsApp delivery, activity log, notification):
+ * Architecture_Design.excalidraw "Report Generation Flow", minus the parts still
+ * excluded (WhatsApp delivery, notification — scheduling arrived in Milestone 16
+ * and the activity log step in Milestone 20):
  *
  *   Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
  *     → Raw API response → sectionFieldMapping normalization
@@ -86,7 +89,8 @@ export class GenerateReportUseCase {
     private readonly narrator: ReportNarratorPort,
     private readonly pdfRenderer: ReportPdfRendererPort,
     private readonly analyticsWriter: AnalyticsSnapshotWriterPort,
-    private readonly applicationNameLookup: ApplicationNameLookupPort
+    private readonly applicationNameLookup: ApplicationNameLookupPort,
+    private readonly activityLogger?: ActivityLogger
   ) {}
 
   public async execute(input: GenerateReportInput): Promise<GenerateReportResult> {
@@ -162,6 +166,31 @@ export class GenerateReportUseCase {
       date,
       metrics: buildAnalyticsMetrics(sections),
       aiSummary: businessSummary
+    });
+
+    // Excalidraw trigger table: "Report Generated → Create activity log", and
+    // the "Activity log" step of the Daily Analytics Report flow. Reached only
+    // on the GENERATED branch — a report skipped because reporting is disabled
+    // is not activity, and the "Is Report Enabled? → No → Skip" branch has
+    // already returned above.
+    //
+    // Report generation is driven by the Milestone 16 scheduler, which has no
+    // JWT and no user, so the actor is the reserved SYSTEM value rather than an
+    // invented or omitted userId. Metadata carries which sections were produced
+    // — never their rows, which are business data (decision D4).
+    await this.activityLogger?.record({
+      companyId: input.companyId,
+      userId: SYSTEM_ACTOR_USER_ID,
+      action: "GENERATE",
+      resource: "REPORT",
+      resourceId: analytics.analyticsId,
+      metadata: {
+        applicationId: input.applicationId,
+        reportDate: date,
+        availableSections: (Object.keys(sections) as ReportSectionKey[]).filter(
+          (section) => sections[section].status === "AVAILABLE"
+        )
+      }
     });
 
     return { status: "GENERATED", date, pdf, sections, businessSummary, recommendations, analytics };

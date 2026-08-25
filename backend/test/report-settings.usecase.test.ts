@@ -180,6 +180,7 @@ test("update - merges a partial update and bumps updatedAt", async () => {
 
   const updated = await useCase.execute({
     companyId: "company-1",
+    userId: "user-1",
     reportSettingId: "rs-1",
     isEnabled: false,
     reportTime: "18:30"
@@ -197,6 +198,7 @@ test("update - replaces the field mapping wholesale so a section's mapping can b
 
   const updated = await useCase.execute({
     companyId: "company-1",
+    userId: "user-1",
     reportSettingId: "rs-1",
     selectedSections: [],
     sectionFieldMapping: {}
@@ -210,7 +212,7 @@ test("update - validates the merged result, rejecting a newly selected but unmap
   const useCase = new UpdateReportSettingsUseCase(createRepository([existingSettings]));
 
   const error = (await useCase
-    .execute({ companyId: "company-1", reportSettingId: "rs-1", selectedSections: ["salesTrend", "topProducts"] })
+    .execute({ companyId: "company-1", userId: "user-1", reportSettingId: "rs-1", selectedSections: ["salesTrend", "topProducts"] })
     .then(() => null)
     .catch((caught: AppError) => caught)) as AppError;
 
@@ -222,7 +224,7 @@ test("update - rejects removing a mapping that the stored selection still needs"
   const useCase = new UpdateReportSettingsUseCase(createRepository([existingSettings]));
 
   const error = (await useCase
-    .execute({ companyId: "company-1", reportSettingId: "rs-1", sectionFieldMapping: {} })
+    .execute({ companyId: "company-1", userId: "user-1", reportSettingId: "rs-1", sectionFieldMapping: {} })
     .then(() => null)
     .catch((caught: AppError) => caught)) as AppError;
 
@@ -235,7 +237,7 @@ test("update - another company cannot update these settings", async () => {
   const useCase = new UpdateReportSettingsUseCase(repository);
 
   const error = (await useCase
-    .execute({ companyId: "company-2", reportSettingId: "rs-1", isEnabled: false })
+    .execute({ companyId: "company-2", userId: "user-1", reportSettingId: "rs-1", isEnabled: false })
     .then(() => null)
     .catch((caught: AppError) => caught)) as AppError;
 

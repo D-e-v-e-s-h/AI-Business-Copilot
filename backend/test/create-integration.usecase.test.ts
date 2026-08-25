@@ -25,6 +25,7 @@ const fakeRepository = (options: { existing?: Integration | null } = {}): Integr
 
 const baseInput = {
   companyId: "company-1",
+  userId: "user-1",
   applicationName: "Inventory ERP",
   applicationType: "INVENTORY" as const,
   baseApiUrl: "https://inventory.company.com/api",

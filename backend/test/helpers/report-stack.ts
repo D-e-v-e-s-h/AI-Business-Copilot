@@ -6,6 +6,7 @@ import { HttpToolExecutor } from "../../src/infrastructure/api-client/http-tool-
 import { ChartJsChartRenderer } from "../../src/infrastructure/reports/chartjs-chart-renderer.js";
 import { PdfKitReportRenderer } from "../../src/infrastructure/reports/pdfkit-report-renderer.js";
 import { RedisToolRegistryRepository } from "../../src/infrastructure/redis/tool-registry.repository.js";
+import type { ActivityLogger } from "../../src/modules/activity-logs/domain/ports/activity-logger.js";
 import { ExecuteToolUseCase } from "../../src/modules/ai/tools/usecase/execute-tool.usecase.js";
 import { GetToolByIdUseCase } from "../../src/modules/ai/tools/usecase/get-tool-by-id.usecase.js";
 import { RegisterToolsUseCase } from "../../src/modules/ai/tools/usecase/register-tools.usecase.js";
@@ -95,6 +96,12 @@ export type ReportStackHarness = {
   responses?: Record<string, { status: number; body?: unknown }>;
   /** Register the four tools under this application instead of app-1. */
   toolOwner?: string;
+  /**
+   * Milestone 20. Left undefined by the existing report tests, which is exactly
+   * how the use case behaves in a caller that does not audit — so their
+   * behaviour is unchanged.
+   */
+  activityLogger?: ActivityLogger;
 };
 
 export const buildReportStack = async (harness: ReportStackHarness = {}) => {
@@ -168,7 +175,8 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
     narrator,
     new PdfKitReportRenderer(),
     new SaveAnalyticsSnapshotUseCase(analyticsRepository),
-    getIntegration
+    getIntegration,
+    harness.activityLogger
   );
 
   return {

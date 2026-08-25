@@ -80,7 +80,7 @@ test("downloads, validates, generates tools, caches them, and activates the inte
   const toolCache = fakeToolCache();
   const useCase = new GenerateToolsUseCase(integrationRepository, fakeFetcher(validDocument), toolCache);
 
-  const result = await useCase.execute("company-1", "int-1");
+  const result = await useCase.execute("company-1", "int-1", "user-1");
 
   assert.equal(result.tools.length, 1);
   assert.equal(result.tools[0]!.toolName, "getLowStockProducts");
@@ -109,7 +109,7 @@ test("throws 404 NOT_FOUND when the integration does not exist, without download
   const useCase = new GenerateToolsUseCase(integrationRepository, fetcher, toolCache);
 
   await assert.rejects(
-    () => useCase.execute("company-1", "missing"),
+    () => useCase.execute("company-1", "missing", "user-1"),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 404);
       return true;
@@ -129,7 +129,7 @@ test("throws 400 VALIDATION_ERROR when the Swagger document cannot be downloaded
   );
 
   await assert.rejects(
-    () => useCase.execute("company-1", "int-1"),
+    () => useCase.execute("company-1", "int-1", "user-1"),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 400);
       assert.equal((error as { code?: string }).code, "VALIDATION_ERROR");
@@ -152,7 +152,7 @@ test("throws 400 VALIDATION_ERROR when the downloaded document is not a supporte
   );
 
   await assert.rejects(
-    () => useCase.execute("company-1", "int-1"),
+    () => useCase.execute("company-1", "int-1", "user-1"),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 400);
       assert.equal((error as { code?: string }).code, "VALIDATION_ERROR");
@@ -172,7 +172,7 @@ test("generates zero tools (but still succeeds) for a valid document with no pat
     toolCache
   );
 
-  const result = await useCase.execute("company-1", "int-1");
+  const result = await useCase.execute("company-1", "int-1", "user-1");
 
   assert.deepEqual(result.tools, []);
   assert.equal(result.integration.status, "ACTIVE");
@@ -184,10 +184,10 @@ test("produces the same swaggerHash across two runs when the document is unchang
   const toolCache = fakeToolCache();
   const useCase = new GenerateToolsUseCase(integrationRepository, fakeFetcher(validDocument), toolCache);
 
-  const first = await useCase.execute("company-1", "int-1");
+  const first = await useCase.execute("company-1", "int-1", "user-1");
 
   integrationRepository.findById = async () => first.integration;
-  const second = await useCase.execute("company-1", "int-1");
+  const second = await useCase.execute("company-1", "int-1", "user-1");
 
   assert.equal(first.integration.swaggerHash, second.integration.swaggerHash);
 });

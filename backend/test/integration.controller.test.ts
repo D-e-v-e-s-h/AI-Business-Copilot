@@ -286,6 +286,10 @@ test("PATCH /integrations/:integrationId - updates and returns the integration",
   assert.equal(response.data.data.applicationName, "Renamed");
   assert.deepEqual(capturedInput, {
     companyId: "company-1",
+    // Milestone 20: the acting user is carried into the use case so the
+    // activity log can attribute the update. Like companyId, it comes from the
+    // verified token and never from the request.
+    userId: "user-1",
     integrationId: "int-1",
     applicationName: "Renamed",
     applicationType: undefined,

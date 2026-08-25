@@ -34,6 +34,7 @@ export const createIntegrationController = (createIntegration?: Pick<CreateInteg
 
     const integration = await useCase.execute({
       companyId: user.companyId,
+      userId: user.userId,
       applicationName: body.applicationName,
       applicationType: body.applicationType,
       baseApiUrl: body.baseApiUrl,
@@ -96,6 +97,7 @@ export const updateIntegrationController = (updateIntegration?: Pick<UpdateInteg
 
     const integration = await useCase.execute({
       companyId: user.companyId,
+      userId: user.userId,
       integrationId: params.integrationId,
       applicationName: body.applicationName,
       applicationType: body.applicationType,
@@ -121,7 +123,7 @@ export const activateIntegrationController = (activateIntegration?: Pick<Activat
     const params = request.validated.params as IntegrationIdParams;
     const user = currentUser(request);
 
-    const integration = await useCase.execute(user.companyId, params.integrationId);
+    const integration = await useCase.execute(user.companyId, params.integrationId, user.userId);
 
     response.status(200).json({
       success: true,
@@ -136,7 +138,7 @@ export const deactivateIntegrationController = (deactivateIntegration?: Pick<Dea
     const params = request.validated.params as IntegrationIdParams;
     const user = currentUser(request);
 
-    const integration = await useCase.execute(user.companyId, params.integrationId);
+    const integration = await useCase.execute(user.companyId, params.integrationId, user.userId);
 
     response.status(200).json({
       success: true,
@@ -181,7 +183,7 @@ export const generateToolsController = (generateTools?: Pick<GenerateToolsUseCas
     const params = request.validated.params as IntegrationIdParams;
     const user = currentUser(request);
 
-    const result = await useCase.execute(user.companyId, params.integrationId);
+    const result = await useCase.execute(user.companyId, params.integrationId, user.userId);
 
     response.status(200).json({
       success: true,

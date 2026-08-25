@@ -8,6 +8,7 @@ import { getSwaggerSyncQueue } from "../../infrastructure/queue/client.js";
 import { BullMqSwaggerSyncQueue } from "../../infrastructure/queue/swagger-sync-queue.js";
 import { redis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
+import { getActivityLogger } from "../activity-logs/index.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
 import type { IntegrationRepository } from "./domain/repository/integration.repository.js";
 import type { SwaggerFetcher } from "./domain/repository/swagger-fetcher.js";
@@ -71,7 +72,7 @@ const getToolCacheRepository = (): ToolCacheRepository => {
 };
 
 export const getCreateIntegrationUseCase = (): CreateIntegrationUseCase =>
-  new CreateIntegrationUseCase(getIntegrationRepository());
+  new CreateIntegrationUseCase(getIntegrationRepository(), getActivityLogger());
 
 export const getListIntegrationsUseCase = (): ListIntegrationsUseCase =>
   new ListIntegrationsUseCase(getIntegrationRepository());
@@ -79,13 +80,13 @@ export const getListIntegrationsUseCase = (): ListIntegrationsUseCase =>
 export const getGetIntegrationUseCase = (): GetIntegrationUseCase => new GetIntegrationUseCase(getIntegrationRepository());
 
 export const getUpdateIntegrationUseCase = (): UpdateIntegrationUseCase =>
-  new UpdateIntegrationUseCase(getIntegrationRepository());
+  new UpdateIntegrationUseCase(getIntegrationRepository(), getActivityLogger());
 
 export const getActivateIntegrationUseCase = (): ActivateIntegrationUseCase =>
-  new ActivateIntegrationUseCase(getIntegrationRepository());
+  new ActivateIntegrationUseCase(getIntegrationRepository(), getActivityLogger());
 
 export const getDeactivateIntegrationUseCase = (): DeactivateIntegrationUseCase =>
-  new DeactivateIntegrationUseCase(getIntegrationRepository());
+  new DeactivateIntegrationUseCase(getIntegrationRepository(), getActivityLogger());
 
 export const getGetIntegrationStatusUseCase = (): GetIntegrationStatusUseCase =>
   new GetIntegrationStatusUseCase(getIntegrationRepository());
@@ -94,7 +95,7 @@ export const getTestConnectionUseCase = (): TestConnectionUseCase =>
   new TestConnectionUseCase(getIntegrationRepository(), getConnectionTester());
 
 export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
-  new GenerateToolsUseCase(getIntegrationRepository(), getSwaggerFetcher(), getToolCacheRepository());
+  new GenerateToolsUseCase(getIntegrationRepository(), getSwaggerFetcher(), getToolCacheRepository(), getActivityLogger());
 
 /**
  * Milestone 18 — Swagger change detection.

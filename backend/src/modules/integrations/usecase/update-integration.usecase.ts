@@ -1,3 +1,4 @@
+import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type {
@@ -10,6 +11,8 @@ import type { IntegrationRepository } from "../domain/repository/integration.rep
 
 export type UpdateIntegrationInput = {
   companyId: string;
+  /** The acting user, from the verified JWT — recorded on the activity log. */
+  userId: string;
   integrationId: string;
   applicationName?: string;
   applicationType?: ApplicationType;
@@ -21,8 +24,25 @@ export type UpdateIntegrationInput = {
   settingsPath?: string | null;
 };
 
+/**
+ * The names of the fields this request actually set — never their values.
+ *
+ * This is what makes a credential rotation auditable without the audit trail
+ * becoming a place credentials are stored: the log records that `credentials`
+ * changed, and nothing about what they changed to. The identity keys are
+ * excluded because they address the request rather than being edited by it.
+ */
+const changedFieldNames = (input: UpdateIntegrationInput): string[] =>
+  Object.entries(input)
+    .filter(([key, value]) => value !== undefined && key !== "companyId" && key !== "userId" && key !== "integrationId")
+    .map(([key]) => key)
+    .sort();
+
 export class UpdateIntegrationUseCase {
-  public constructor(private readonly integrationRepository: IntegrationRepository) {}
+  public constructor(
+    private readonly integrationRepository: IntegrationRepository,
+    private readonly activityLogger?: ActivityLogger
+  ) {}
 
   public async execute(input: UpdateIntegrationInput): Promise<Integration> {
     const existing = await this.integrationRepository.findById(input.companyId, input.integrationId);
@@ -66,6 +86,19 @@ export class UpdateIntegrationUseCase {
     }
 
     await this.integrationRepository.update(merged);
+
+    // Excalidraw trigger table: "Integration Updated → Create activity log."
+    await this.activityLogger?.record({
+      companyId: merged.companyId,
+      userId: input.userId,
+      action: "UPDATE",
+      resource: "INTEGRATION",
+      resourceId: merged.integrationId,
+      metadata: {
+        applicationName: merged.applicationName,
+        updatedFields: changedFieldNames(input)
+      }
+    });
 
     return merged;
   }

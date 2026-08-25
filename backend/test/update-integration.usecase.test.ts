@@ -48,6 +48,7 @@ test("merges a partial update onto the existing integration and bumps updatedAt"
 
   const result = await useCase.execute({
     companyId: "company-1",
+    userId: "user-1",
     integrationId: "int-1",
     applicationName: "Inventory ERP v2"
   });
@@ -64,7 +65,7 @@ test("throws 404 NOT_FOUND when the integration does not exist", async () => {
   const useCase = new UpdateIntegrationUseCase(repository);
 
   await assert.rejects(
-    () => useCase.execute({ companyId: "company-1", integrationId: "missing", applicationName: "New Name" }),
+    () => useCase.execute({ companyId: "company-1", userId: "user-1", integrationId: "missing", applicationName: "New Name" }),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 404);
       return true;
@@ -78,7 +79,7 @@ test("throws 409 CONFLICT when renaming to an applicationName already used by an
   const useCase = new UpdateIntegrationUseCase(repository);
 
   await assert.rejects(
-    () => useCase.execute({ companyId: "company-1", integrationId: "int-1", applicationName: "Taken Name" }),
+    () => useCase.execute({ companyId: "company-1", userId: "user-1", integrationId: "int-1", applicationName: "Taken Name" }),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 409);
       return true;
@@ -91,7 +92,7 @@ test("throws 400 VALIDATION_ERROR when the merged result has injectSettings true
   const useCase = new UpdateIntegrationUseCase(repository);
 
   await assert.rejects(
-    () => useCase.execute({ companyId: "company-1", integrationId: "int-1", injectSettings: true }),
+    () => useCase.execute({ companyId: "company-1", userId: "user-1", integrationId: "int-1", injectSettings: true }),
     (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 400);
       assert.equal((error as { code?: string }).code, "VALIDATION_ERROR");
@@ -109,7 +110,7 @@ test("clears credentials to null when authenticationType is switched to NONE", a
   const repository = fakeRepository({ existing: withCredentials });
   const useCase = new UpdateIntegrationUseCase(repository);
 
-  const result = await useCase.execute({ companyId: "company-1", integrationId: "int-1", authenticationType: "NONE" });
+  const result = await useCase.execute({ companyId: "company-1", userId: "user-1", integrationId: "int-1", authenticationType: "NONE" });
 
   assert.equal(result.authenticationType, "NONE");
   assert.equal(result.credentials, null);

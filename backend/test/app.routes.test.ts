@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { app } from "../src/app.js";
+import { activityLogRoutes } from "../src/modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
 import { chatRoutes } from "../src/modules/chat/routes/chat.routes.js";
 import { integrationRoutes } from "../src/modules/integrations/routes/integration.routes.js";
@@ -60,6 +61,14 @@ const EXPECTED_ROUTES = {
   "/api/report-settings": {
     router: reportSettingsRoutes,
     routes: ["post /", "get /:applicationId", "patch /:reportSettingId"]
+  },
+  // Milestone 20. Two read-only rows, exactly as the frozen ACTIVITY LOGS APIs
+  // table defines them — activity logs are written by business operations
+  // through an internal port, never by a client, so there is deliberately no
+  // POST/PATCH/DELETE here for this assertion to find.
+  "/api/activity-logs": {
+    router: activityLogRoutes,
+    routes: ["get /", "get /:activityLogId"]
   }
 } as const;
 
@@ -126,7 +135,9 @@ const PROBE_PATHS: Array<[string, string]> = [
   ["GET", "/api/analytics/application/app-1"],
   ["POST", "/api/report-settings"],
   ["GET", "/api/report-settings/app-1"],
-  ["PATCH", "/api/report-settings/rs-1"]
+  ["PATCH", "/api/report-settings/rs-1"],
+  ["GET", "/api/activity-logs"],
+  ["GET", "/api/activity-logs/log-1"]
 ];
 
 test("app.ts mounts exactly the frozen REST surface — no unintended routes", () => {

@@ -1,12 +1,16 @@
+import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { Integration } from "../domain/entities/integration.entity.js";
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
 
 export class ActivateIntegrationUseCase {
-  public constructor(private readonly integrationRepository: IntegrationRepository) {}
+  public constructor(
+    private readonly integrationRepository: IntegrationRepository,
+    private readonly activityLogger?: ActivityLogger
+  ) {}
 
-  public async execute(companyId: string, integrationId: string): Promise<Integration> {
+  public async execute(companyId: string, integrationId: string, userId: string): Promise<Integration> {
     const existing = await this.integrationRepository.findById(companyId, integrationId);
 
     if (!existing) {
@@ -16,6 +20,22 @@ export class ActivateIntegrationUseCase {
     const updated: Integration = { ...existing, status: "ACTIVE", updatedAt: new Date().toISOString() };
 
     await this.integrationRepository.update(updated);
+
+    // Excalidraw trigger table: "Integration Activated/Deactivated → Create
+    // activity log." The previous status is recorded too, so the audit trail
+    // shows what the change actually was rather than only where it landed.
+    await this.activityLogger?.record({
+      companyId: updated.companyId,
+      userId,
+      action: "ACTIVATE",
+      resource: "INTEGRATION",
+      resourceId: updated.integrationId,
+      metadata: {
+        applicationName: updated.applicationName,
+        previousStatus: existing.status,
+        status: updated.status
+      }
+    });
 
     return updated;
   }

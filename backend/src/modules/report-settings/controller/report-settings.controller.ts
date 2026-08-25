@@ -59,6 +59,7 @@ export const updateReportSettingsController = (
     const reportSettings = await useCase.execute({
       ...body,
       companyId: user.companyId,
+      userId: user.userId,
       reportSettingId: params.reportSettingId
     });
 

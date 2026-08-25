@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 19 — Conversation & Message Persistence**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 20 — Activity Logs**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M19)
+## Implemented modules (M1–M20)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -81,6 +81,31 @@ Two separate planes that never mix:
 | **Integration verification** | 17 | Cross-module integration tests through the real `app.ts`, route files and module chains; two Chapter 9 error-contract conformance fixes |
 | **Swagger change detection / sync** | 18 | Six-hourly cron that re-hashes every syncable integration's Swagger and regenerates tools only when it changed; deterministic tool IDs |
 | **Conversation & message persistence** | 19 | Chat turns are stored in Firestore; conversation context feeds the workflow; the full Chat REST surface (list/get/update/archive/soft-delete conversations, read messages) |
+| **Activity logs** | 20 | Permanent audit trail written by six business triggers through an internal port; two read-only endpoints with combinable filters |
+
+### Activity logs (Milestone 20)
+
+```
+Business use case succeeds
+    → ActivityLogger.record({ companyId, userId, action, resource, resourceId, metadata })
+    → sanitize metadata → activity_logs (Firestore)
+
+GET /api/activity-logs?userId=&action=&resource=&from=&to=&page=&limit=
+GET /api/activity-logs/:activityLogId
+```
+
+- **Six triggers**, exactly the clearly-defined rows of the architecture's trigger table: integration created, updated, activated and deactivated; tools generated; report settings updated; report generated. The table's *"if required"* and *"optional"* rows (user sent message, AI generated response) are deliberately not implemented — they fire on every chat turn and would double the Firestore writes per message.
+- **Logging never fails the business operation.** The `ActivityLogger` port's contract is that `record` does not reject, and the guarantee is implemented once in `RecordActivityUseCase` rather than at each call site — so no trigger needs its own `try`/`catch` and a trigger added later cannot start out unguarded. A failure is logged with identifiers and a message only, never the metadata. A rejected business rule (a duplicate name, a disabled report) writes no log at all: entries are recorded *after* success, so the trail records what happened rather than what was attempted.
+- **Emitted from the use case, not the controller**, so the audit trail follows the business operation rather than the HTTP shape. The acting `userId` is carried in from the verified JWT alongside `companyId`.
+- **Report generation is attributed to `SYSTEM`.** It runs on the Milestone 16 scheduler, which has no JWT and no user — the same reason the cross-tenant settings query exists. Rather than omit the required `userId` or invent one, system-initiated activity uses a reserved constant that can never collide with a real user id.
+- **Metadata is safe and bounded by construction.** Only strings, finite numbers, booleans, `null` and string arrays survive, so a nested object — the shape of a raw API response or a credential bag — cannot pass at all; secret-named keys are dropped; key count, string length and array length are capped. Updates record **field names only**, so a credential rotation is auditable (`updatedFields: ["credentials"]`) without the credential ever being stored.
+- **Controlled vocabularies**: `action` is `CREATE | UPDATE | ACTIVATE | DEACTIVATE | GENERATE`, `resource` is `INTEGRATION | TOOL | REPORT_SETTINGS | REPORT`, `status` is `SUCCESS | FAILURE`. The list endpoint validates against them, so a typo returns a field error rather than an empty page that reads as "nothing happened". Only `SUCCESS` is currently emitted.
+- **Reads are company-scoped from the token.** `companyId` is the first `where` on every read and is never optional; the query schema is strict, so a `companyId` parameter is a 400 rather than a silently ignored field; a `userId` filter narrows within the company and never widens it. A log owned by another company and one that does not exist are the same 404.
+- **All five filters compose**, pushed into the Firestore query itself. Because the contract filters by calendar date while `createdAt` is an ISO timestamp, each bound is expanded to the instant it means — otherwise `createdAt <= "2026-08-10"` would be false for a log written that day and every entry on the range's end date would silently vanish from an audit query.
+- Results are newest-first with `activityLogId` as a deterministic tie-breaker, so pagination cannot show or skip the same document twice when timestamps collide.
+- **There is no write endpoint.** The architecture defines two read rows and shows logs being created by business operations, so writes happen only through the internal port — the same shape as the Tool Registry, Tool Execution and report generation.
+
+The notification half of each flow diagram's deferred pair remains out of scope; no notifications module exists yet.
 
 ### Conversation & message persistence (Milestone 19)
 
@@ -259,6 +284,15 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 
 The frozen permission matrix defines no `report-settings:create`, so `POST` reuses the single mutation permission that exists rather than inventing one.
 
+**Activity Logs** — `/api/activity-logs`
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/?userId=&action=&resource=&from=&to=&page=&limit=` | `activity-log:view` |
+| GET | `/:activityLogId` | `activity-log:view` |
+
+Read-only, Super Admin and Admin only. Filters are all optional and combinable. Activity logs are **written** by business operations through an internal port, never by a client, so no write endpoint exists.
+
 The Tool Registry, Tool Execution, and report generation are **internal** — consumed by the AI workflow and the reporting pipeline, with no REST endpoints of their own.
 
 ### Error responses
@@ -297,6 +331,7 @@ src/
 │   └── reports/       Chart.js renderer, PDFKit renderer
 ├── jobs/              report.job.ts, swagger-sync.job.ts — scheduled background work
 ├── modules/
+│   ├── activity-logs/ Audit trail (two read APIs + internal ActivityLogger port)
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution
 │   ├── ai-permissions/
@@ -362,13 +397,13 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **760 tests, all passing** as of Milestone 19.
+Uses the built-in Node test runner via `tsx`. **844 tests, all passing** as of Milestone 20.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Integration tests (Milestones 17 and 19)
+### Integration tests (Milestones 17, 19 and 20)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
@@ -380,6 +415,7 @@ These suites verify that the real modules fit together, rather than testing each
 | `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
 | `scheduled-report-flow.integration.test.ts` | Scheduler → `BullMqReportQueue` → queue → worker processor → `RunReportJobUseCase` → `GenerateReportUseCase` |
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
+| `activity-log-triggers.integration.test.ts` | Real integration, report-settings and report use cases → `RecordActivityUseCase` → real Firestore activity-log repository → read back through the real list/get use cases; proves each of the six triggers fires, that nothing sensitive reaches the audit document, and that a failing audit write leaves the business write persisted |
 
 Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
 
@@ -387,12 +423,14 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–19 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
+Milestones 1–20 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
+- **Notifications** — the other half of every flow diagram's deferred `Create Activity Log` → `Create Notification` pair. Fully defined (collection, six endpoints, permissions for all roles), so it is the natural next milestone
 - **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
-- WebSocket / streaming chat
-- Hybrid keyword + vector tool search (search is currently keyword-based)
+- **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
+- Hybrid keyword + vector tool search (search is currently keyword-based; no vector store or embedding model is defined)
 - `MULTI_TOOL` intent — reserved for version 2
-- Notifications, activity logs, and role/permission management APIs
+- Role/permission management APIs (`/api/access-control/...`)
+- Activity logging for the scheduled Swagger sync, and the trigger table's optional per-chat-turn rows

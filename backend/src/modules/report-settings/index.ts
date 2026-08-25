@@ -1,5 +1,6 @@
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreReportSettingsRepository } from "../../infrastructure/firestore/repository/report-settings.repository.js";
+import { getActivityLogger } from "../activity-logs/index.js";
 import { getGetIntegrationUseCase } from "../integrations/index.js";
 import type { ReportSettingsRepository } from "./domain/repository/report-settings.repository.js";
 import { CreateReportSettingsUseCase } from "./usecase/create-report-settings.usecase.js";
@@ -28,7 +29,7 @@ export const getGetReportSettingsUseCase = (): GetReportSettingsUseCase =>
   new GetReportSettingsUseCase(getReportSettingsRepository());
 
 export const getUpdateReportSettingsUseCase = (): UpdateReportSettingsUseCase =>
-  new UpdateReportSettingsUseCase(getReportSettingsRepository());
+  new UpdateReportSettingsUseCase(getReportSettingsRepository(), getActivityLogger());
 
 /**
  * Internal-only (Milestone 16 scheduler). Not reachable from any route: no
