@@ -57,7 +57,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M21)
+## Implemented modules (M1–M22)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -83,6 +83,29 @@ Two separate planes that never mix:
 | **Conversation & message persistence** | 19 | Chat turns are stored in Firestore; conversation context feeds the workflow; the full Chat REST surface (list/get/update/archive/soft-delete conversations, read messages) |
 | **Activity logs** | 20 | Permanent audit trail written by six business triggers through an internal port; two read-only endpoints with combinable filters |
 | **Notifications** | 21 | Per-user notifications written by two business triggers through an internal port; the full six-endpoint REST surface with read/unread and clear-all |
+| **Access control** | 22 | Custom AI role management and per-role permission assignment; targeted permission-cache invalidation so a change takes effect on the next request |
+
+### Access control (Milestone 22)
+
+```
+POST   /api/access-control/roles                    → CreateAiRoleUseCase
+PATCH  /api/access-control/roles/:roleId/permissions → UpdateRolePermissionsUseCase
+                                                     → ai_roles / ai_permissions (Firestore)
+                                                     → PermissionCacheInvalidator (Redis DEL)
+                                                     ↓
+requirePermission(...) → CheckPermissionUseCase → CachedPermissionRepository
+                                                → FirestorePermissionRepository (Milestone 7, unchanged)
+```
+
+Milestone 7 shipped permission *enforcement* that reads `ai_roles` and `ai_permissions` from Firestore, with the frozen matrix compiled into code as the fallback for the six predefined roles — but nothing could create the custom-role documents it looked for, so custom RBAC was unreachable. Milestone 22 adds the management side.
+
+- **The six predefined roles stay immutable and un-seeded.** They remain code constants in `default-permission-matrix.ts`; neither `roleName` nor `mappedMainRole` may claim one of their names (409), because a document mapped to `"Admin"` would silently replace the frozen matrix for that company. Custom roles map to the customer's *other* main-application role strings, which is exactly the case Milestone 7 documented as "custom roles must exist in Firestore".
+- **One active role per `mappedMainRole` per company.** Milestone 7's lookup takes the first matching document, so two active roles on one mapping would make the effective permission set depend on Firestore's document ordering. Enforced at create, at activation, and when an active role is remapped; inactive roles are exempt because enforcement cannot see them.
+- **Targeted cache invalidation.** The enforcement cache is keyed `permissions:<companyId>:<mappedMainRole>` with a 300-second TTL and previously had no invalidation path. Every mutation now drops exactly that key, so a revoked permission stops being granted immediately rather than up to five minutes later. `RedisPermissionCacheInvalidator` never rejects — the Firestore write it follows has already succeeded, so a Redis outage degrades to the pre-existing TTL behaviour instead of failing the request.
+- **One `ai_permissions` document per role**, upserted by `PATCH`. The body is the role's complete permission set, not a delta, because that is how Milestone 7 reads it; an empty array is a valid full revocation and is distinguishable from "no document".
+- **A closed permission vocabulary.** `AVAILABLE_PERMISSIONS` is the architecture's Final Permission List — the 25 strings `requirePermission(...)` is actually called with. A test cross-checks it against the frozen matrix in both directions and against every permission the route files enforce, so a role can never be granted something no route asks for.
+- **No delete endpoint** for either resource: the frozen tables define none and the matrix has no `role:delete`, so deactivation is a role's off switch.
+- No activity log or notification is written for access-control changes — the frozen Access Control trigger table describes reads only.
 
 ### Notifications (Milestone 21)
 
@@ -336,6 +359,22 @@ Read-only, Super Admin and Admin only. Filters are all optional and combinable. 
 
 Available to **all roles**, but every route is scoped to the caller's own notifications by `companyId` + `userId` from the token — the permission decides *which operation*, ownership decides *whose notifications*. The list response adds `unreadCount` to the standard pagination envelope. Notifications are **written** by business operations through an internal port, so no write endpoint exists.
 
+**Access Control** — `/api/access-control`
+
+| Method | Path | Permission |
+|---|---|---|
+| POST | `/roles` | `role:create` |
+| GET | `/roles?isActive=&page=&limit=` | `role:view` |
+| GET | `/roles/:roleId` | `role:view` |
+| PATCH | `/roles/:roleId` | `role:update` |
+| PATCH | `/roles/:roleId/activate` | `role:activate` |
+| PATCH | `/roles/:roleId/deactivate` | `role:deactivate` |
+| GET | `/permissions` | `permission:view` |
+| GET | `/roles/:roleId/permissions` | `permission:view` |
+| PATCH | `/roles/:roleId/permissions` | `permission:update` |
+
+Super Admin only, except `role:view` and `permission:view`, which Admin also holds. `POST /roles` takes `{ roleName, mappedMainRole }` and creates the role active; `isActive` is not accepted in any body, because activation has its own two rows. `PATCH /roles/:roleId/permissions` takes `{ permissions: [...] }` — the role's complete new set, validated against `GET /permissions`. `GET /roles` lists persisted custom roles only: the six predefined roles are code constants with no `aiRoleId`.
+
 The Tool Registry, Tool Execution, and report generation are **internal** — consumed by the AI workflow and the reporting pipeline, with no REST endpoints of their own.
 
 ### Error responses
@@ -378,7 +417,8 @@ src/
 │   ├── notifications/ Per-user notifications (six REST APIs + internal Notifier port)
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution
-│   ├── ai-permissions/
+│   ├── ai-permissions/ Permission enforcement (M7) + available-permission and per-role permission APIs (M22)
+│   ├── ai-roles/       Custom AI role management + the /api/access-control parent router
 │   ├── analytics/
 │   ├── chat/          Send message + conversation/ and message/ submodules
 │   ├── integrations/
@@ -441,13 +481,13 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **910 tests, all passing** as of Milestone 21.
+Uses the built-in Node test runner via `tsx`. **1019 tests, all passing** as of Milestone 22.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Integration tests (Milestones 17, 19, 20 and 21)
+### Integration tests (Milestones 17, 19, 20, 21 and 22)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
@@ -461,6 +501,7 @@ These suites verify that the real modules fit together, rather than testing each
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
 | `activity-log-triggers.integration.test.ts` | Real integration, report-settings and report use cases → `RecordActivityUseCase` → real Firestore activity-log repository → read back through the real list/get use cases; proves each of the six triggers fires, that nothing sensitive reaches the audit document, and that a failing audit write leaves the business write persisted |
 | `notification-triggers.integration.test.ts` | Real create-integration and generate-tools use cases (the latter over the real Swagger pipeline) → `CreateNotificationUseCase` → real Firestore notification repository → read back through the real list/get/mark/delete use cases; proves both triggers notify the acting user, that a rejected business rule or failed generation writes nothing, that ownership isolates users in both directions, and that a failing notification write leaves the business write persisted |
+| `access-control-flow.integration.test.ts` | HTTP → real Access Control controllers and use cases → real Firestore `ai_roles`/`ai_permissions` repositories → real `RedisPermissionCacheInvalidator`, then a protected route behind the real `requirePermission` → `CheckPermissionUseCase` → `CachedPermissionRepository` → the untouched Milestone 7 `FirestorePermissionRepository`; proves a role created and granted through the API is authorized on the *next* request, that revoking, deactivating and remapping take effect immediately, that the predefined roles still resolve from the frozen matrix and cannot be shadowed, and that roles and permissions are isolated between companies in both directions |
 
 Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
 
@@ -468,7 +509,7 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–21 are complete. The next milestone is not yet defined; the remaining architecture features are listed below.
+Milestones 1–22 are complete. With Access Control implemented, **every API table in the frozen architecture now has a working implementation**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
@@ -477,5 +518,5 @@ Milestones 1–21 are complete. The next milestone is not yet defined; the remai
 - **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
 - Hybrid keyword + vector tool search (search is currently keyword-based; no vector store or embedding model is defined)
 - `MULTI_TOOL` intent — reserved for version 2
-- Role/permission management APIs (`/api/access-control/...`)
 - Activity logging for the scheduled Swagger sync, and the trigger table's optional per-chat-turn rows
+- **Deployment/infrastructure gaps** — production Firestore needs composite indexes for the equality-plus-range queries shipped since Milestone 13 (`FirestoreAnalyticsRepository.listByApplication`) and Milestone 20 (filtered activity-log reads); no `firestore.indexes.json`/`firebase.json` exists yet, and the in-memory test fake enforces no index requirements. The architecture's directory tree also names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts` and `shared/middleware/{logger,rateLimit,tenant}.middleware.ts`, none of which has defined behaviour or has been built

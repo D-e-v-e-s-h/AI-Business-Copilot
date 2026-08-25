@@ -41,7 +41,8 @@ const matches = (data: Record<string, unknown>, filter: Filter): boolean => {
 class FakeCollection {
   public constructor(
     private readonly documents: Map<string, Record<string, unknown>>,
-    private readonly filters: readonly Filter[] = []
+    private readonly filters: readonly Filter[] = [],
+    private readonly maximum?: number
   ) {}
 
   public doc(id: string) {
@@ -64,15 +65,31 @@ class FakeCollection {
   }
 
   public where(field: string, op: FirestoreWhereOperator, value: unknown): FakeCollection {
-    return new FakeCollection(this.documents, [...this.filters, { field, op, value }]);
+    return new FakeCollection(this.documents, [...this.filters, { field, op, value }], this.maximum);
+  }
+
+  /**
+   * Milestone 7's permission repository is the one that caps its queries with
+   * `.limit(1)`; every other repository reads the whole filtered set and
+   * paginates in memory.
+   */
+  public limit(count: number): FakeCollection {
+    return new FakeCollection(this.documents, this.filters, count);
   }
 
   public async get() {
-    const docs = [...this.documents.values()]
-      .filter((data) => this.filters.every((filter) => matches(data, filter)))
-      .map((data) => ({ exists: true, data: () => clone(data) }));
+    const matching = [...this.documents.values()].filter((data) => this.filters.every((filter) => matches(data, filter)));
+    const limited = this.maximum === undefined ? matching : matching.slice(0, this.maximum);
 
-    return { docs };
+    const docs = limited.map((data) => ({
+      exists: true,
+      data: () => clone(data),
+      // Firestore query snapshots expose per-field access as well as data();
+      // the permission repository reads its documents that way.
+      get: (field: string) => clone(data)[field]
+    }));
+
+    return { empty: docs.length === 0, docs };
   }
 }
 

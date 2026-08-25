@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { app } from "../src/app.js";
+import { accessControlRoutes } from "../src/modules/ai-roles/routes/access-control.routes.js";
 import { activityLogRoutes } from "../src/modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
 import { chatRoutes } from "../src/modules/chat/routes/chat.routes.js";
@@ -85,6 +86,25 @@ const EXPECTED_ROUTES = {
       "delete /:notificationId",
       "delete /"
     ]
+  },
+  // Milestone 22. The frozen ACCESS CONTROL APIs block — six AI Roles rows and
+  // three AI Permissions rows — contributed by two sub-routers that this mount's
+  // parent router authenticates once, the same shape as /api/chat. There is no
+  // delete row for either resource: the frozen tables define none, and the
+  // matrix has no `role:delete`, so deactivation is a role's off switch.
+  "/api/access-control": {
+    router: accessControlRoutes,
+    routes: [
+      "post /roles",
+      "get /roles",
+      "get /roles/:roleId",
+      "patch /roles/:roleId",
+      "patch /roles/:roleId/activate",
+      "patch /roles/:roleId/deactivate",
+      "get /permissions",
+      "get /roles/:roleId/permissions",
+      "patch /roles/:roleId/permissions"
+    ]
   }
 } as const;
 
@@ -159,7 +179,16 @@ const PROBE_PATHS: Array<[string, string]> = [
   ["PATCH", "/api/notifications/not-1/read"],
   ["PATCH", "/api/notifications/read-all"],
   ["DELETE", "/api/notifications/not-1"],
-  ["DELETE", "/api/notifications"]
+  ["DELETE", "/api/notifications"],
+  ["POST", "/api/access-control/roles"],
+  ["GET", "/api/access-control/roles"],
+  ["GET", "/api/access-control/roles/role-1"],
+  ["PATCH", "/api/access-control/roles/role-1"],
+  ["PATCH", "/api/access-control/roles/role-1/activate"],
+  ["PATCH", "/api/access-control/roles/role-1/deactivate"],
+  ["GET", "/api/access-control/permissions"],
+  ["GET", "/api/access-control/roles/role-1/permissions"],
+  ["PATCH", "/api/access-control/roles/role-1/permissions"]
 ];
 
 test("app.ts mounts exactly the frozen REST surface — no unintended routes", () => {

@@ -1,0 +1,32 @@
+import { Router } from "express";
+
+import { aiPermissionRoutes } from "../../ai-permissions/routes/ai-permission.routes.js";
+import { authenticateJwt } from "../../../shared/middleware/auth.middleware.js";
+import { aiRoleRoutes } from "./ai-role.routes.js";
+
+/**
+ * `/api/access-control` — Architecture_Design.excalidraw's "ACCESS CONTROL
+ * APIs" block, whose two tables (AI Roles APIs, AI Permissions APIs) share one
+ * mount path while living in two modules.
+ *
+ * This thin parent exists for the same reason `chatRoutes` mounts the
+ * conversation and message sub-routers: `authenticateJwt()` is applied **once**
+ * and inherited by both. Mounting the two routers separately in `app.ts` would
+ * make every `/roles/:roleId/permissions` request verify the JWT twice, because
+ * the roles router's `.use()`-registered authentication covers the whole mount
+ * point and then falls through to the next router.
+ *
+ * It lives in the ai-roles module because roles are the primary resource here —
+ * every permission row except `GET /permissions` is addressed through
+ * `/roles/:roleId`.
+ *
+ * Route ordering between the two sub-routers is not load-bearing: `/roles/:roleId`
+ * matches a single path segment, so it can never capture `/roles/:roleId/permissions`,
+ * and `/roles/:roleId/activate` differs from it in the final literal segment.
+ */
+export const accessControlRoutes = Router();
+
+accessControlRoutes.use(authenticateJwt());
+
+accessControlRoutes.use(aiRoleRoutes);
+accessControlRoutes.use(aiPermissionRoutes);
