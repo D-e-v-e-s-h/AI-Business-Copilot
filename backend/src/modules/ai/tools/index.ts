@@ -10,8 +10,10 @@ import { ListToolsForApplicationUseCase } from "./usecase/list-tools-for-applica
 import { RegisterToolsUseCase } from "./usecase/register-tools.usecase.js";
 import { RemoveToolsForApplicationUseCase } from "./usecase/remove-tools-for-application.usecase.js";
 import { SearchToolsUseCase } from "./usecase/search-tools.usecase.js";
+import { getToolVectorRepository, getToolVectorSearch } from "./vector-search.composition.js";
 
 let toolRegistryRepository: ToolRegistryRepository | undefined;
+let searchToolsUseCase: SearchToolsUseCase | undefined;
 let toolExecutor: ToolExecutorPort | undefined;
 
 /**
@@ -33,10 +35,19 @@ export const getListToolsForApplicationUseCase = (): ListToolsForApplicationUseC
 
 export const getGetToolByIdUseCase = (): GetToolByIdUseCase => new GetToolByIdUseCase(getToolRegistryRepository());
 
-export const getSearchToolsUseCase = (): SearchToolsUseCase => new SearchToolsUseCase(getToolRegistryRepository());
+/**
+ * Memoized, unlike the other use cases here, because this one holds state: the
+ * in-flight lazy-backfill guard. A fresh instance per call would let concurrent
+ * conversations in one application each start their own backfill.
+ */
+export const getSearchToolsUseCase = (): SearchToolsUseCase => {
+  searchToolsUseCase ??= new SearchToolsUseCase(getToolRegistryRepository(), getToolVectorSearch());
+
+  return searchToolsUseCase;
+};
 
 export const getRemoveToolsForApplicationUseCase = (): RemoveToolsForApplicationUseCase =>
-  new RemoveToolsForApplicationUseCase(getToolRegistryRepository());
+  new RemoveToolsForApplicationUseCase(getToolRegistryRepository(), getToolVectorRepository());
 
 const getToolExecutor = (): ToolExecutorPort => {
   toolExecutor ??= new HttpToolExecutor();

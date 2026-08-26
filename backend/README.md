@@ -34,9 +34,10 @@ Main Application (authenticates user, issues JWT)
         ↓
 Copilot API  ── JWT auth → RBAC → Zod validation
         ↓
-LangGraph AI Workflow  (intent analysis → tool selection → parameter extraction/validation)
+LangGraph AI Workflow  (intent analysis → hybrid tool search → tool selection
+                        → parameter extraction/validation)
         ↓
-Tool Registry (Redis)
+Tool Registry (Redis)  + tool embeddings (Redis) → top 8 candidates
         ↓
 Tool Execution  (Execute Tool Use Case → Tool Executor)
         ↓
@@ -57,7 +58,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M22)
+## Implemented modules (M1–M24)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -70,7 +71,7 @@ Two separate planes that never mix:
 | **RBAC / authorization** | 7 | `requirePermission(...)`, Firestore-backed with Redis cache-aside and a compiled default-role fallback |
 | **Integration management** | 8 | Full CRUD + activate/deactivate/status/test-connection; AES-256-GCM credential encryption |
 | **Swagger/OpenAPI validation & tool generation** | 9 | Downloads and validates OpenAPI 3.x, extracts operations, generates tools, stores them in Redis, records a Swagger hash |
-| **Tool Registry** | 10 | Application-scoped register/list/get/search/remove over Redis; internal (no REST API) |
+| **Tool Registry** | 10 | Application-scoped register/list/get/search/remove over Redis; internal (no REST API). Search ranking was replaced in Milestone 24 |
 | **LangGraph AI workflow** | 11 | Intent analysis → tool search → OpenAI tool selection → parameter extraction/validation → response generation/validation |
 | **Chat API** | 12 | `POST /api/chat/applications/:applicationId/messages` |
 | **Analytics** | 13 | Read-only access to pre-calculated analytics documents |
@@ -84,6 +85,33 @@ Two separate planes that never mix:
 | **Activity logs** | 20 | Permanent audit trail written by six business triggers through an internal port; two read-only endpoints with combinable filters |
 | **Notifications** | 21 | Per-user notifications written by two business triggers through an internal port; the full six-endpoint REST surface with read/unread and clear-all |
 | **Access control** | 22 | Custom AI role management and per-role permission assignment; targeted permission-cache invalidation so a change takes effect on the next request |
+| **Firestore composite indexes** | 23 | `firestore.indexes.json` + `firebase.json` for the two equality-plus-range read paths, pinned against drift by an observational test |
+| **Hybrid tool search** | 24 | Keyword token-overlap fused with OpenAI vector similarity, capped at 8 candidates; embeddings indexed on tool generation/sync, lazily backfilled, and degrading to keyword-only on any failure |
+
+### Hybrid tool search (Milestone 24)
+
+```
+POST /api/chat/.../messages → LangGraph "Hybrid Tool Search" node
+                            → SearchToolsUseCase
+                                ├── RedisToolRegistryRepository.search  (exact metadata filter)
+                                ├── rankToolsByKeywordOverlap           (token overlap, pure)
+                                ├── ToolVectorSearch.rank               (cosine similarity)
+                                │     ├── RedisToolVectorRepository     (tool-vectors:<applicationId>)
+                                │     └── OpenAiToolEmbedder            (query vector)
+                                └── fuseRankings (RRF) → top 8 → OpenAI Tool Selection
+
+GenerateToolsUseCase (M9) ─┐
+SwaggerSyncUseCase   (M18) ─┴→ SwaggerToolPipeline.generateAndStore
+                                 ├── ToolCacheRepository.storeTools   (tools:<applicationId>)
+                                 └── ToolVectorIndexer.index          (tool-vectors:<applicationId>)
+```
+
+- **The problem it fixes.** The node existed from Milestone 11 but matched the user's *entire message* as a substring of a tool's metadata — which a sentence never satisfies — so it returned nothing and the workflow fell back to sending OpenAI Tool Selection the application's complete tool set on every `SINGLE_TOOL` turn. Prompt size and selection difficulty therefore grew with the customer's Swagger document.
+- **Ranking.** The keyword half tokenizes the query with `tokenizeToolText`, the very function that built each tool's `keywords`, and scores distinct token overlap. The vector half embeds `toolName + description + keywords` (never endpoints, methods or parameter names) and scores cosine similarity. The two are combined with Reciprocal Rank Fusion (`k = 60`), which needs only positions — the two scales are not comparable — and rewards agreement between the halves. The result is capped at **8** candidates; an application with 8 tools or fewer is reordered but never narrowed.
+- **Storage.** Vectors live under `tool-vectors:<applicationId>`, separate from `tools:<applicationId>`, because the tool metadata shape is frozen and the tool key is read on *every* tool execution. Each vector is a unit-normalised `Float32Array` encoded as little-endian base64 (~1.4 KB per tool at 256 dimensions), with the model and dimension count stored alongside so a configuration change is detected rather than scored as noise. Similarity is computed in-process — no RediSearch, no Redis Stack, no version floor.
+- **Lifecycle.** Indexing is full-set replacement wherever tools are written, so both Milestone 9's explicit "Generate Tools" and Milestone 18's scheduled sync keep it current. Staleness is harmless by construction: scoring joins vectors to the *live* tool set by Milestone 18's deterministic tool ids, so a vector whose tool is gone is unreachable and a tool with no vector falls to the keyword half. `RemoveToolsForApplicationUseCase` clears both keys.
+- **Failure is never fatal.** Tools are the product; vectors are an optimisation. Every failure — the query embedding, the vector read, a corrupt blob, a model/dimension mismatch, indexing during generation — degrades to keyword-only ranking. A failed index *deletes* the vector key rather than leaving a stale set. Tool generation never fails or rolls back because embedding failed.
+- **Backfill.** A tool set with no vectors (generated before this milestone, or whose indexing failed) is embedded in the background on its next search. The turn that discovers the gap is served keyword-only and **never waits**; the next turn ranks with vectors. Concurrent searches in one application collapse into a single backfill, and a failed backfill is retried on a later turn rather than latching off.
 
 ### Access control (Milestone 22)
 
@@ -416,7 +444,7 @@ src/
 │   ├── activity-logs/ Audit trail (two read APIs + internal ActivityLogger port)
 │   ├── notifications/ Per-user notifications (six REST APIs + internal Notifier port)
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
-│   ├── ai/tools/      Tool Registry + Tool Execution
+│   ├── ai/tools/      Tool Registry + Tool Execution + Hybrid Tool Search
 │   ├── ai-permissions/ Permission enforcement (M7) + available-permission and per-role permission APIs (M22)
 │   ├── ai-roles/       Custom AI role management + the /api/access-control parent router
 │   ├── analytics/
@@ -466,6 +494,8 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `REDIS_URL` | **yes** | `redis://` or `rediss://` connection URL |
 | `OPENAI_API_KEY` | **yes** | Used by the LangGraph workflow. Never commit a real key |
 | `OPENAI_MODEL` | no | Chat completion model; defaults to `gpt-4o-mini` |
+| `OPENAI_EMBEDDING_MODEL` | no | Embedding model for Hybrid Tool Search; defaults to `text-embedding-3-small` |
+| `OPENAI_EMBEDDING_DIMENSIONS` | no | Embedding vector length; integer 1–3072, defaults to `256` |
 | `REPORT_WORKER_CONCURRENCY` | no | Scheduled reports processed at once per worker; integer 1–20, defaults to `1` |
 | `SWAGGER_SYNC_WORKER_CONCURRENCY` | no | Scheduled Swagger syncs processed at once per worker; integer 1–20, defaults to `1` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | Local service-account JSON path. In production use Application Default Credentials instead |
@@ -507,13 +537,13 @@ That pins automatically: any change to the shape of a query the driver already e
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **1027 tests, all passing** as of Milestone 23.
+Uses the built-in Node test runner via `tsx`. **1138 tests, all passing** as of Milestone 24.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22 and 23)
+### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22, 23 and 24)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
@@ -528,6 +558,7 @@ These suites verify that the real modules fit together, rather than testing each
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
 | `activity-log-triggers.integration.test.ts` | Real integration, report-settings and report use cases → `RecordActivityUseCase` → real Firestore activity-log repository → read back through the real list/get use cases; proves each of the six triggers fires, that nothing sensitive reaches the audit document, and that a failing audit write leaves the business write persisted |
 | `notification-triggers.integration.test.ts` | Real create-integration and generate-tools use cases (the latter over the real Swagger pipeline) → `CreateNotificationUseCase` → real Firestore notification repository → read back through the real list/get/mark/delete use cases; proves both triggers notify the acting user, that a rejected business rule or failed generation writes nothing, that ownership isolates users in both directions, and that a failing notification write leaves the business write persisted |
+| `hybrid-tool-search.integration.test.ts` | Real `SwaggerToolPipeline` → real Redis tool cache **and** real vector indexing → real Tool Registry → real `SearchToolsUseCase` → real `LangGraphAiWorkflow`; proves generation writes both keys, that OpenAI Tool Selection receives at most 8 candidates from a 60-tool registry, that tools and vectors never cross applications, that regeneration drops vectors for removed operations while surviving tools keep theirs, that an unavailable embedding service still leaves a working chat, and that a pre-Milestone-24 tool set is backfilled without the discovering turn ever waiting for it |
 | `access-control-flow.integration.test.ts` | HTTP → real Access Control controllers and use cases → real Firestore `ai_roles`/`ai_permissions` repositories → real `RedisPermissionCacheInvalidator`, then a protected route behind the real `requirePermission` → `CheckPermissionUseCase` → `CachedPermissionRepository` → the untouched Milestone 7 `FirestorePermissionRepository`; proves a role created and granted through the API is authorized on the *next* request, that revoking, deactivating and remapping take effect immediately, that the predefined roles still resolve from the frozen matrix and cannot be shadowed, and that roles and permissions are isolated between companies in both directions |
 
 Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
@@ -536,14 +567,13 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–23 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**, and with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–24 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; and with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
 - **Notifications for the three user-less triggers** — "Report Generated", "Integration Failed" and "Report Delivery Failed". Blocked on recipient resolution rather than on effort: the scheduler and the Swagger-sync cron have no JWT, and the architecture defines no users collection from which a company's recipients could be looked up. Unblocking this needs a defined mechanism (a users/recipients source, or a company-broadcast notification semantic recorded in the architecture)
 - **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
 - **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
-- Hybrid keyword + vector tool search (search is currently keyword-based; no vector store or embedding model is defined)
 - `MULTI_TOOL` intent — reserved for version 2
 - Activity logging for the scheduled Swagger sync, and the trigger table's optional per-chat-turn rows
 - **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely

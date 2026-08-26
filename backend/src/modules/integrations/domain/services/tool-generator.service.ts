@@ -7,13 +7,24 @@ const STOPWORDS = new Set(["the", "a", "an", "of", "to", "and", "or", "for", "by
 
 const MAX_KEYWORDS = 15;
 
-const wordsFrom = (text: string): string[] =>
+/**
+ * The tokenizer that produces a tool's `keywords`.
+ *
+ * Exported since Milestone 24 because Hybrid Tool Search's keyword half must
+ * tokenize the *user's message* with the very same rules — same camelCase
+ * splitting, same stopwords, same minimum length. A query tokenized differently
+ * from the index it queries silently loses matches, so there is deliberately
+ * one implementation rather than two that look alike.
+ */
+export const tokenizeToolText = (text: string): string[] =>
   text
     // Split camelCase/PascalCase boundaries (e.g. "getLowStock" -> "get Low Stock").
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[^a-zA-Z0-9]+/)
     .map((word) => word.toLowerCase())
     .filter((word) => word.length > 1 && !STOPWORDS.has(word));
+
+const wordsFrom = tokenizeToolText;
 
 const buildKeywords = (toolName: string, description: string): string[] => {
   const keywords = new Set<string>([...wordsFrom(toolName), ...wordsFrom(description)]);

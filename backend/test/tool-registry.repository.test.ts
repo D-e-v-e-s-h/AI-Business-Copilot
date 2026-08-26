@@ -100,19 +100,29 @@ test("search() filters by method", async () => {
   assert.deepEqual(await repository.search("app-1", { method: "patch" }), [updateProductTool]);
 });
 
-test("search() filters by keyword against name, description, or keywords (case-insensitive)", async () => {
+test("search() matches the method case-insensitively", async () => {
   const repository = new RedisToolRegistryRepository(new FakeRedisClient());
   await repository.registerTools("app-1", [lowStockTool, updateProductTool]);
 
-  assert.deepEqual(await repository.search("app-1", { keyword: "STOCK" }), [lowStockTool]);
-  assert.deepEqual(await repository.search("app-1", { keyword: "updates a product" }), [updateProductTool]);
+  assert.deepEqual(await repository.search("app-1", { method: "GET" }), [lowStockTool]);
+  assert.deepEqual(await repository.search("app-1", { method: "PaTcH" }), [updateProductTool]);
 });
 
-test("search() combines method and keyword filters (AND semantics)", async () => {
+/**
+ * Milestone 24 moved relevance ranking out of the repository and into
+ * `SearchToolsUseCase`: ranking needs an embedding model and a vector set,
+ * which a storage adapter has no business knowing about. What is left here is
+ * exact metadata matching, and the repository must not silently act on a
+ * ranking field that reaches it by accident.
+ */
+test("search() ignores anything that is not an exact metadata filter", async () => {
   const repository = new RedisToolRegistryRepository(new FakeRedisClient());
   await repository.registerTools("app-1", [lowStockTool, updateProductTool]);
 
-  assert.deepEqual(await repository.search("app-1", { method: "GET", keyword: "update" }), []);
+  assert.deepEqual(
+    await repository.search("app-1", { query: "how much stock is left?" } as { method?: string }),
+    [lowStockTool, updateProductTool]
+  );
 });
 
 test("search() with no filter returns every registered tool", async () => {

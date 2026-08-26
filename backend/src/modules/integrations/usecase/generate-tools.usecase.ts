@@ -4,6 +4,7 @@ import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { GeneratedTool } from "../domain/entities/generated-tool.entity.js";
 import type { Integration } from "../domain/entities/integration.entity.js";
+import type { ToolVectorIndexer } from "../domain/ports/tool-vector-indexer.js";
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
 import type { SwaggerFetcher } from "../domain/repository/swagger-fetcher.js";
 import type { ToolCacheRepository } from "../domain/repository/tool-cache.repository.js";
@@ -37,9 +38,10 @@ export class GenerateToolsUseCase {
     swaggerFetcher: SwaggerFetcher,
     toolCacheRepository: ToolCacheRepository,
     private readonly activityLogger?: ActivityLogger,
-    private readonly notifier?: Notifier
+    private readonly notifier?: Notifier,
+    toolVectorIndexer?: ToolVectorIndexer
   ) {
-    this.pipeline = new SwaggerToolPipeline(swaggerFetcher, toolCacheRepository);
+    this.pipeline = new SwaggerToolPipeline(swaggerFetcher, toolCacheRepository, toolVectorIndexer);
   }
 
   public async execute(companyId: string, integrationId: string, userId: string): Promise<GenerateToolsResult> {

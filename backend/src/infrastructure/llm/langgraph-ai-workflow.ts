@@ -72,16 +72,20 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
   };
 
   /**
-   * Tool Registry lookup (Milestone 10, keyword search — not the hybrid
-   * keyword+vector search the architecture reserves for a later milestone).
-   * Falls back to the application's full tool set when the keyword narrows to
-   * nothing, so OpenAI Tool Selection still has candidates to reason over.
+   * The Excalidraw "Hybrid Tool Search" node — Milestone 24.
+   *
+   * One call, not two. Milestone 10's implementation searched for the user's
+   * whole message as a substring and, when that failed (which it almost always
+   * did), issued a second call for the application's *entire* tool set so
+   * OpenAI Tool Selection still had candidates. Ranking and the top-K cap now
+   * live behind the port, so the fallback is unnecessary: the search always
+   * returns a bounded, best-first candidate list, whether it ranked by keywords
+   * alone or by keywords fused with vector similarity.
    */
   const toolSearchNode = async (state: InternalState): Promise<Partial<InternalState>> => {
     try {
-      const keyword = state.userMessage.trim();
-      const narrowed = keyword ? await toolSearch.execute(state.applicationId, { keyword }) : [];
-      const candidates = narrowed.length > 0 ? narrowed : await toolSearch.execute(state.applicationId, {});
+      const query = state.userMessage.trim();
+      const candidates = await toolSearch.execute(state.applicationId, query ? { query } : {});
 
       return { toolCandidates: candidates };
     } catch (error) {

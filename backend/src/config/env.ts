@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import { z } from "zod";
 
+import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
 
 const environmentSchema = z.object({
@@ -26,6 +27,8 @@ const environmentSchema = z.object({
     }),
   OPENAI_API_KEY: z.string().trim().min(1, "OPENAI_API_KEY is required"),
   OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
+  OPENAI_EMBEDDING_MODEL: embeddingModelSchema,
+  OPENAI_EMBEDDING_DIMENSIONS: embeddingDimensionsSchema,
   REPORT_WORKER_CONCURRENCY: reportWorkerConcurrencySchema,
   SWAGGER_SYNC_WORKER_CONCURRENCY: swaggerSyncWorkerConcurrencySchema
 });

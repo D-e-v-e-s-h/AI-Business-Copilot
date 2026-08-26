@@ -1,6 +1,7 @@
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { GeneratedTool } from "../domain/entities/generated-tool.entity.js";
+import type { ToolVectorIndexer } from "../domain/ports/tool-vector-indexer.js";
 import type { SwaggerFetcher } from "../domain/repository/swagger-fetcher.js";
 import type { ToolCacheRepository } from "../domain/repository/tool-cache.repository.js";
 import {
@@ -39,7 +40,8 @@ export type LoadedSwaggerDocument = {
 export class SwaggerToolPipeline {
   public constructor(
     private readonly swaggerFetcher: SwaggerFetcher,
-    private readonly toolCacheRepository: ToolCacheRepository
+    private readonly toolCacheRepository: ToolCacheRepository,
+    private readonly toolVectorIndexer?: ToolVectorIndexer
   ) {}
 
   /**
@@ -62,11 +64,21 @@ export class SwaggerToolPipeline {
    * the frozen reconciliation model: a regenerated set is the new truth, an
    * operation removed from the Swagger disappears with it, and unchanged
    * operations keep their identity because toolIds are deterministic.
+   *
+   * Milestone 24: the tool set's embeddings are rebuilt from the same set, in
+   * the same full-set-replacement style, so both callers — the explicit
+   * "Generate Tools" action (M9) and the scheduled Swagger sync (M18) — keep
+   * Hybrid Tool Search current without either of them knowing that vectors
+   * exist. Tools are stored *first* and the indexer never rejects, so an
+   * embedding failure can neither fail nor roll back a generation that has
+   * already succeeded; the application is simply left ranking on keywords until
+   * the next sync or the lazy backfill re-indexes it.
    */
   public async generateAndStore(document: OpenApiDocument, applicationId: string): Promise<GeneratedTool[]> {
     const tools = buildTools(extractOperations(document), applicationId);
 
     await this.toolCacheRepository.storeTools(applicationId, tools);
+    await this.toolVectorIndexer?.index(applicationId, tools);
 
     return tools;
   }

@@ -1,5 +1,5 @@
 import type { Tool } from "../../modules/ai/tools/domain/entities/tool.entity.js";
-import type { ToolRegistryRepository, ToolSearchFilter } from "../../modules/ai/tools/domain/repository/tool-registry.repository.js";
+import type { ToolMetadataFilter, ToolRegistryRepository } from "../../modules/ai/tools/domain/repository/tool-registry.repository.js";
 
 /**
  * Matches Milestone 9's RedisToolCacheRepository key convention exactly
@@ -16,22 +16,13 @@ export interface ToolRegistryRedisClient {
   del(key: string): Promise<unknown>;
 }
 
-const matchesFilter = (tool: Tool, filter: ToolSearchFilter): boolean => {
-  if (filter.method && tool.method.toUpperCase() !== filter.method.toUpperCase()) {
-    return false;
-  }
-
-  if (filter.keyword) {
-    const needle = filter.keyword.toLowerCase();
-    const haystack = [tool.toolName, tool.description, ...tool.keywords].join(" ").toLowerCase();
-
-    if (!haystack.includes(needle)) {
-      return false;
-    }
-  }
-
-  return true;
-};
+/**
+ * Exact metadata matching only. Relevance ranking moved to
+ * `SearchToolsUseCase` in Milestone 24 — it needs an embedding model and a
+ * vector set, neither of which belongs in a storage adapter.
+ */
+const matchesFilter = (tool: Tool, filter: ToolMetadataFilter): boolean =>
+  !filter.method || tool.method.toUpperCase() === filter.method.toUpperCase();
 
 export class RedisToolRegistryRepository implements ToolRegistryRepository {
   public constructor(private readonly redisClient: ToolRegistryRedisClient) {}
@@ -50,7 +41,7 @@ export class RedisToolRegistryRepository implements ToolRegistryRepository {
     return tools?.find((tool) => tool.toolId === toolId) ?? null;
   }
 
-  public async search(applicationId: string, filter: ToolSearchFilter): Promise<Tool[]> {
+  public async search(applicationId: string, filter: ToolMetadataFilter): Promise<Tool[]> {
     const tools = (await this.readTools(applicationId)) ?? [];
 
     return tools.filter((tool) => matchesFilter(tool, filter));

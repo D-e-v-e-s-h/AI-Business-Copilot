@@ -9,6 +9,7 @@ import { BullMqSwaggerSyncQueue } from "../../infrastructure/queue/swagger-sync-
 import { redis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import { getActivityLogger } from "../activity-logs/index.js";
+import { getToolVectorSearch } from "../ai/tools/vector-search.composition.js";
 import { getNotifier } from "../notifications/index.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
 import type { IntegrationRepository } from "./domain/repository/integration.repository.js";
@@ -101,7 +102,8 @@ export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
     getSwaggerFetcher(),
     getToolCacheRepository(),
     getActivityLogger(),
-    getNotifier()
+    getNotifier(),
+    getToolVectorSearch()
   );
 
 /**
@@ -114,7 +116,7 @@ export const getGenerateToolsUseCase = (): GenerateToolsUseCase =>
  * permission — they are reachable only from `jobs/swagger-sync.job.ts`.
  */
 const getSwaggerToolPipeline = (): SwaggerToolPipeline =>
-  new SwaggerToolPipeline(getSwaggerFetcher(), getToolCacheRepository());
+  new SwaggerToolPipeline(getSwaggerFetcher(), getToolCacheRepository(), getToolVectorSearch());
 
 export const getSwaggerSyncUseCase = (): SwaggerSyncUseCase =>
   new SwaggerSyncUseCase(getIntegrationRepository(), getSwaggerToolPipeline());
