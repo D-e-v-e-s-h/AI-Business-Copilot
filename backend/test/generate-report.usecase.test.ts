@@ -6,8 +6,16 @@ import type { Analytics } from "../src/modules/analytics/domain/entities/analyti
 import type { ReportSettings } from "../src/modules/report-settings/domain/entities/report-settings.entity.js";
 import type { ChartDefinition } from "../src/modules/reports/domain/ports/chart-renderer.js";
 import type { ReportNarrativeInput } from "../src/modules/reports/domain/ports/report-narrator.js";
-import { REPORT_NOTIFICATION_PERMISSION } from "../src/modules/notifications/domain/constants/system-notification-audience.js";
+import {
+  REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION,
+  REPORT_NOTIFICATION_PERMISSION
+} from "../src/modules/notifications/domain/constants/system-notification-audience.js";
 import type { SystemNotificationRecord, SystemNotifier } from "../src/modules/notifications/domain/ports/system-notifier.js";
+import type {
+  ReportDeliveryPort,
+  ReportDeliveryRequest,
+  ReportDeliveryResult
+} from "../src/modules/reports/domain/ports/report-delivery.js";
 import type { ReportDocument } from "../src/modules/reports/domain/ports/report-pdf-renderer.js";
 import { GenerateReportUseCase } from "../src/modules/reports/usecase/generate-report.usecase.js";
 import { AppError } from "../src/shared/errors/app-error.js";
@@ -21,6 +29,7 @@ const fullSettings = (overrides: Partial<ReportSettings> = {}): ReportSettings =
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend", "categoryWiseSales", "topProducts", "lowStockProducts"],
   sectionToolMapping: {
     salesTrend: "tool-sales",
@@ -62,6 +71,11 @@ type Harness = {
    * is unchanged, the same convention Milestone 20 used for `activityLogger`.
    */
   systemNotifier?: SystemNotifier;
+  /**
+   * Milestone 26, same convention again: undefined is a caller that does not
+   * deliver, which is how every pre-M26 test drives this use case.
+   */
+  reportDelivery?: ReportDeliveryPort;
 };
 
 const buildUseCase = (harness: Harness) => {
@@ -161,7 +175,8 @@ const buildUseCase = (harness: Harness) => {
     },
     { execute: async () => ({ applicationName: "Acme Store" }) },
     undefined,
-    harness.systemNotifier
+    harness.systemNotifier,
+    harness.reportDelivery
   );
 
   return { useCase, calls };
@@ -815,4 +830,327 @@ test("falls back to the applicationId in the notification when the application l
   await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
 
   assert.match(sent[0].message, /app-1/);
+});
+
+// --------------------------------------------------------------------------
+// Milestone 26 — "Send WhatsApp Report"
+// --------------------------------------------------------------------------
+
+/** Collects what the delivery step is handed, and answers however the test needs. */
+const recordingDelivery = (result: ReportDeliveryResult = { status: "DELIVERED", attempts: 1 }) => {
+  const requests: ReportDeliveryRequest[] = [];
+
+  return {
+    requests,
+    delivery: {
+      deliver: async (request: ReportDeliveryRequest) => {
+        requests.push(request);
+
+        return result;
+      }
+    } satisfies ReportDeliveryPort
+  };
+};
+
+test("a generated report is handed to the delivery channel with the rendered PDF", async () => {
+  const { requests, delivery } = recordingDelivery();
+  const { useCase, calls } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], {
+    companyId: "company-1",
+    applicationId: "app-1",
+    applicationName: "Acme Store",
+    date: "2026-08-23",
+    channel: "WHATSAPP",
+    destination: "+919876543210",
+    pdf: Buffer.from("%PDF-fake")
+  });
+
+  // The PDF that was rendered, not a second one: one render, one delivery.
+  assert.equal(calls.pdfs.length, 1);
+  assert(result.status === "GENERATED");
+  assert.equal(requests[0]!.pdf, result.pdf, "delivery must receive the very buffer that was rendered");
+});
+
+test("the delivery outcome is reported on the generated result", async () => {
+  const { delivery } = recordingDelivery({ status: "DELIVERED", attempts: 2 });
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert(result.status === "GENERATED");
+  assert.deepEqual(result.delivery, { status: "DELIVERED", attempts: 2 });
+});
+
+test("a caller that wires no delivery still generates the report, and says delivery was skipped", async () => {
+  // The pre-Milestone-26 shape: every existing caller and test constructs the
+  // use case without a delivery port and must be completely unaffected.
+  const { useCase } = buildUseCase({ settings: fullSettings() });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert(result.status === "GENERATED");
+  assert.equal(result.delivery.status, "SKIPPED");
+});
+
+test("a skipped report is never delivered, because there is no report", async () => {
+  const { requests, delivery } = recordingDelivery();
+  const { useCase } = buildUseCase({
+    settings: fullSettings({ isEnabled: false }),
+    reportDelivery: delivery
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1" });
+
+  assert.equal(result.status, "SKIPPED");
+  assert.equal(requests.length, 0);
+});
+
+test("settings with no deliveryDestination fail delivery without reaching the channel", async () => {
+  // A settings document written before Milestone 26 added the field. It is a
+  // failure rather than a skip: the company can fix it, and should be told.
+  const { requests, delivery } = recordingDelivery();
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({
+    settings: fullSettings({ deliveryDestination: undefined }),
+    reportDelivery: delivery,
+    systemNotifier: notifier
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert(result.status === "GENERATED");
+  assert.equal(result.delivery.status, "FAILED");
+  assert.equal(requests.length, 0, "nothing may be sent when the settings cannot address it");
+  assert.equal(sent.filter((record) => record.type === "FAILURE").length, 1);
+});
+
+// --------------------------------------------------------------------------
+// Failure isolation — the whole point of the step's placement
+// --------------------------------------------------------------------------
+
+test("a failed delivery still stores analytics and still notifies that the report was generated", async () => {
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 500.", attempts: 3 });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase, calls } = buildUseCase({
+    settings: fullSettings(),
+    reportDelivery: delivery,
+    systemNotifier: notifier
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(result.status, "GENERATED");
+  assert(result.status === "GENERATED");
+  assert.equal(result.delivery.status, "FAILED");
+
+  // Every downstream step of the flow ran anyway: the report *was* produced.
+  assert.equal(calls.snapshots.length, 1);
+  assert.equal(result.analytics.analyticsId, "ana-1");
+  assert.equal(
+    sent.some((record) => record.message.includes("has been generated")),
+    true
+  );
+});
+
+const buildUseCaseWithLogger = (
+  recorded: Array<{ action: string; resource: string }>,
+  delivery: ReportDeliveryPort
+) =>
+  new GenerateReportUseCase(
+    { execute: async () => fullSettings() },
+    { execute: async () => ({ applicationId: "app-1" }) },
+    { execute: async () => ({ success: true, statusCode: 200, data: toolResponses["tool-sales"], attempts: 1 }) },
+    { render: async () => Buffer.from("chart") },
+    { generateBusinessSummary: async () => "Summary.", generateRecommendations: async () => [] },
+    { render: async () => Buffer.from("%PDF-fake") },
+    {
+      execute: async (input) =>
+        ({
+          analyticsId: "ana-1",
+          companyId: input.companyId,
+          applicationId: input.applicationId,
+          date: input.date,
+          metrics: input.metrics,
+          aiSummary: input.aiSummary,
+          status: "COMPLETED",
+          createdAt: "2026-08-23T00:00:00.000Z",
+          updatedAt: "2026-08-23T00:00:00.000Z"
+        }) satisfies Analytics
+    },
+    { execute: async () => ({ applicationName: "Acme Store" }) },
+    { record: async (entry) => void recorded.push({ action: entry.action, resource: entry.resource }) },
+    undefined,
+    delivery
+  );
+
+test("a failed delivery still writes the report-generated activity log", async () => {
+  const recorded: Array<{ action: string; resource: string }> = [];
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 401.", attempts: 1 });
+
+  await buildUseCaseWithLogger(recorded, delivery).execute({
+    companyId: "company-1",
+    applicationId: "app-1",
+    date: "2026-08-23"
+  });
+
+  // Milestone 20 behaviour is untouched: still exactly one GENERATE/REPORT row.
+  assert.deepEqual(recorded, [{ action: "GENERATE", resource: "REPORT" }]);
+});
+
+test("no delivery-specific activity log is written, in either outcome", async () => {
+  // Approved decision 8, and the Excalidraw's activity-log trigger table, which
+  // has no delivery row at all. The vocabularies stay as Milestone 20 froze
+  // them: a new DELIVER action or REPORT_DELIVERY resource would be invented.
+  for (const outcome of [
+    { status: "DELIVERED", attempts: 1 } as const,
+    { status: "FAILED", reason: "WhatsApp responded with HTTP 500.", attempts: 3 } as const
+  ]) {
+    const recorded: Array<{ action: string; resource: string }> = [];
+    const { delivery } = recordingDelivery(outcome);
+
+    await buildUseCaseWithLogger(recorded, delivery).execute({
+      companyId: "company-1",
+      applicationId: "app-1",
+      date: "2026-08-23"
+    });
+
+    assert.equal(recorded.length, 1, `${outcome.status} must not add an activity log row`);
+    assert.deepEqual(recorded[0], { action: "GENERATE", resource: "REPORT" });
+  }
+});
+
+test("a delivery port that throws in violation of its contract cannot fail the report", async () => {
+  const { useCase, calls } = buildUseCase({
+    settings: fullSettings(),
+    reportDelivery: {
+      deliver: async () => {
+        throw new Error("provider client exploded");
+      }
+    }
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(result.status, "GENERATED");
+  assert(result.status === "GENERATED");
+  assert.equal(result.delivery.status, "FAILED");
+  assert.equal(calls.snapshots.length, 1, "the analytics snapshot must still be written");
+});
+
+// --------------------------------------------------------------------------
+// The "Report Delivery Failed" notification
+// --------------------------------------------------------------------------
+
+test("a final delivery failure notifies the users who hold the report-settings permission", async () => {
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 500.", attempts: 3 });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery, systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  const failures = sent.filter((record) => record.type === "FAILURE");
+
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]!.companyId, "company-1");
+  assert.equal(failures[0]!.permission, REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION);
+  assert.match(failures[0]!.message, /could not be delivered/);
+  assert.match(failures[0]!.message, /Acme Store/);
+  assert.match(failures[0]!.message, /2026-08-23/);
+});
+
+test("both notifications are sent for a generated-but-undelivered report, in that order", async () => {
+  // Both facts are true and the owner needs both: the report exists, and it did
+  // not arrive.
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 500.", attempts: 3 });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery, systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.type, undefined, "the generated notice keeps Milestone 21's default type");
+  assert.equal(sent[0]!.permission, REPORT_NOTIFICATION_PERMISSION);
+  assert.equal(sent[1]!.type, "FAILURE");
+});
+
+test("a successful delivery notifies nobody about a failure", async () => {
+  const { delivery } = recordingDelivery({ status: "DELIVERED", attempts: 1 });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery, systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(sent.length, 1);
+  assert.equal(
+    sent.some((record) => record.type === "FAILURE"),
+    false
+  );
+});
+
+test("a skipped delivery notifies nobody, because nobody in the company could act on it", async () => {
+  // "WhatsApp is not configured on this deployment" is a platform-operator
+  // state; a daily FAILURE notification about it would be addressed to people
+  // who cannot set an environment variable.
+  const { delivery } = recordingDelivery({ status: "SKIPPED", reason: "WhatsApp delivery is not configured." });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery, systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.permission, REPORT_NOTIFICATION_PERMISSION);
+});
+
+test("the delivery-failure notification carries no business data and no destination", async () => {
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 403.", attempts: 1 });
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), reportDelivery: delivery, systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  const message = sent.find((record) => record.type === "FAILURE")!.message;
+
+  for (const forbidden of ["+919876543210", "Widget", "Gadget", "Bolt", "Electronics", "1500"]) {
+    assert.equal(message.includes(forbidden), false, `the message must not contain "${forbidden}"`);
+  }
+});
+
+test("a failing delivery notification cannot fail a report that was already generated", async () => {
+  const { delivery } = recordingDelivery({ status: "FAILED", reason: "WhatsApp responded with HTTP 500.", attempts: 3 });
+  const { useCase } = buildUseCase({
+    settings: fullSettings(),
+    reportDelivery: delivery,
+    systemNotifier: {
+      notifySystem: async (record) => {
+        // The generated notice succeeds; only the failure notice throws, so the
+        // report reaches the very last step before anything can go wrong.
+        if (record.type === "FAILURE") {
+          throw new Error("directory unavailable");
+        }
+      }
+    }
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(result.status, "GENERATED");
+});
+
+test("delivery is scoped to the calling tenant and its own destination", async () => {
+  const { requests, delivery } = recordingDelivery();
+  const { useCase } = buildUseCase({
+    settings: fullSettings({ companyId: "company-2", applicationId: "app-2", deliveryDestination: "+14155550123" }),
+    toolsByApplication: { "app-2": ["tool-sales", "tool-category", "tool-top", "tool-stock"] },
+    reportDelivery: delivery
+  });
+
+  await useCase.execute({ companyId: "company-2", applicationId: "app-2", date: "2026-08-23" });
+
+  assert.equal(requests[0]!.companyId, "company-2");
+  assert.equal(requests[0]!.applicationId, "app-2");
+  assert.equal(requests[0]!.destination, "+14155550123");
 });

@@ -34,3 +34,25 @@ export const REPORT_NOTIFICATION_PERMISSION = "report-settings:view";
 
 /** "Integration Failed → Users with required integration permission". */
 export const INTEGRATION_NOTIFICATION_PERMISSION = "integration:view";
+
+/**
+ * "Report Delivery Failed → Notify the owner about delivery failure" — the row
+ * the Excalidraw itself marked "Deferred until WhatsApp delivery exists", closed
+ * by Milestone 26.
+ *
+ * That row says "the owner" where the other two system rows name a permission,
+ * and the architecture defines no owner: there is no users collection, no owner
+ * flag on a company, and `notification_recipients` records observed users
+ * without any notion of seniority. The reading applied here is the Notification
+ * Recipient Rule's own — "System/scheduled events → resolve recipients from
+ * notification_recipients → filter by required permission" — with the permission
+ * being the one that governs the thing that failed. Delivery is configured by
+ * `report_settings.deliveryChannel` and `deliveryDestination`, so the people who
+ * can *read and fix* that configuration are exactly `report-settings:view`.
+ *
+ * It is therefore the same value as REPORT_NOTIFICATION_PERMISSION, and
+ * deliberately a separate constant rather than a reuse of it: the two are the
+ * same audience by derivation, not by definition, and a future decision to
+ * narrow one must not silently move the other.
+ */
+export const REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION = "report-settings:view";

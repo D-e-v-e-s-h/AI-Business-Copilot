@@ -58,7 +58,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M25)
+## Implemented modules (M1–M26)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -88,6 +88,55 @@ Two separate planes that never mix:
 | **Firestore composite indexes** | 23 | `firestore.indexes.json` + `firebase.json` for the two equality-plus-range read paths, pinned against drift by an observational test |
 | **Hybrid tool search** | 24 | Keyword token-overlap fused with OpenAI vector similarity, capped at 8 candidates; embeddings indexed on tool generation/sync, lazily backfilled, and degrading to keyword-only on any failure |
 | **Notification recipient resolution** | 25 | `notification_recipients` — an observed-user directory fed by verified JWTs — plus permission-based resolution and fan-out, which unblocks the report-generated and integration-failed notification triggers and the scheduled Swagger-sync activity log |
+| **WhatsApp report delivery** | 26 | The generated PDF is uploaded to the Meta WhatsApp Cloud API and sent as a template message to `report_settings.deliveryDestination`; bounded retry with backoff, complete failure isolation from report generation, and the “Report Delivery Failed” notification |
+
+### WhatsApp report delivery (Milestone 26)
+
+```
+GenerateReportUseCase
+  … → Generate PDF (PDFKit)
+        → Send WhatsApp Report        ← Milestone 26
+        → Store Analytics
+        → Create Activity Log
+        → Create Notification
+        → Report Delivery Failed?  → FAILURE notification
+```
+
+The last unimplemented node of the frozen Report Generation Flow. The PDF that
+Milestone 15 renders is uploaded to the Meta WhatsApp Cloud API and sent as a
+template message to `report_settings.deliveryDestination`.
+
+- **Provider** — Meta WhatsApp Cloud API, behind `ReportDeliveryPort`. Two calls
+  make one delivery: `POST {base}/{phoneNumberId}/media` uploads the document,
+  `POST {base}/{phoneNumberId}/messages` sends a template carrying its media id.
+  A scheduled daily report always falls outside WhatsApp's 24-hour
+  customer-service window, so it **must** be a pre-approved template; its name
+  and language come from configuration and cannot be invented by this backend.
+- **Credentials** are platform-level and live only in the environment. They are
+  never stored in Firestore, never returned by an API, and never appear in a log
+  line, a failure reason or a notification. WhatsApp configuration is optional:
+  an unconfigured deployment boots normally and reports are still generated.
+- **Destination** — `report_settings.deliveryDestination`, a single E.164 phone
+  number, required whenever `deliveryChannel` is `WHATSAPP`. Validated on
+  `POST`, on `PATCH` against the *merged* document, and again before any call is
+  made.
+- **Retry** — one attempt plus at most two retries, for 429/500/502/503/504 and
+  transport failures only; never for 400/401/403 or a configuration error.
+  Backoff is ~1s then ~2s. Only the *send* is retried — never report generation
+  — and a document already uploaded is reused rather than uploaded again, so a
+  retry never re-renders or re-transmits the PDF.
+- **Failure isolation** — delivery can never fail a report. The analytics
+  snapshot, the activity log and the report-generated notification all run
+  regardless of the outcome, and a delivery port that throws in violation of its
+  contract is caught.
+- **Notification** — after a final failure, the Excalidraw's "Report Delivery
+  Failed" trigger fires as a `FAILURE` notification resolved through Milestone
+  25's directory on `report-settings:view`. A *skipped* delivery (WhatsApp not
+  configured on the deployment) notifies nobody: no user of that company could
+  act on it. No activity log is written for delivery in either outcome — the
+  architecture's activity-log trigger table has no delivery row.
+- **No REST endpoint and no new permission**: delivery is driven by the
+  Milestone 16 scheduler, exactly like report generation itself.
 
 ### Notification recipient resolution (Milestone 25)
 
@@ -395,6 +444,8 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 
 The frozen permission matrix defines no `report-settings:create`, so `POST` reuses the single mutation permission that exists rather than inventing one.
 
+`deliveryDestination` is required on `POST` whenever `deliveryChannel` is `WHATSAPP`, and must be a single E.164 phone number. `PATCH` validates its format on the body and its presence against the *merged* document, so a partial update can never leave a WHATSAPP setting with nowhere to deliver.
+
 **Activity Logs** — `/api/activity-logs`
 
 | Method | Path | Permission |
@@ -460,7 +511,7 @@ Every failure — including ones raised before a route is reached — uses the f
 
 ```
 src/
-├── config/            env validation, JWT config, queue config
+├── config/            env validation, JWT config, queue/embedding/WhatsApp config
 ├── infrastructure/
 │   ├── api-client/    HTTP clients (connection tester, Swagger fetcher, tool executor)
 │   ├── crypto/        credential encryption
@@ -468,7 +519,8 @@ src/
 │   ├── llm/           OpenAI client, language model adapter, LangGraph workflow, report narrator
 │   ├── queue/         BullMQ queues/workers, report queue adapter
 │   ├── redis/         Redis client, tool cache, tool registry, permission cache, recipient-observation throttle
-│   └── reports/       Chart.js renderer, PDFKit renderer
+│   ├── reports/       Chart.js renderer, PDFKit renderer
+│   └── whatsapp/      Meta WhatsApp Cloud API report sender
 ├── jobs/              report.job.ts, swagger-sync.job.ts — scheduled background work
 ├── modules/
 │   ├── activity-logs/ Audit trail (two read APIs + internal ActivityLogger port)
@@ -532,6 +584,11 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | Local service-account JSON path. In production use Application Default Credentials instead |
 | `MAIN_APP_JWT_SECRET` | conditional | Required for JWT authentication |
 | `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` | conditional | Base64 32-byte AES-256-GCM key; required by the integrations module |
+| `WHATSAPP_ACCESS_TOKEN` | no | Meta WhatsApp Cloud API access token. Without it — or either of the next two — report delivery is disabled and reports are still generated |
+| `WHATSAPP_PHONE_NUMBER_ID` | no | Numeric WhatsApp Business phone number id that sends the report |
+| `WHATSAPP_TEMPLATE_NAME` | no | Name of the **pre-approved** Meta message template used to deliver the report |
+| `WHATSAPP_API_BASE_URL` | no | Graph API base; defaults to `https://graph.facebook.com/v21.0`. Must be https and carry no trailing slash |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | no | Template language code such as `en` (the default) or `en_US` |
 
 Generate an encryption key with:
 
@@ -574,7 +631,7 @@ No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, o
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22, 23, 24 and 25)
+### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22, 23, 24, 25 and 26)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
@@ -586,6 +643,7 @@ These suites verify that the real modules fit together, rather than testing each
 | `chat-persistence.integration.test.ts` | HTTP → chat use case → real Firestore conversation/message repositories → LangGraph → persisted AI reply → read back through the conversation and message REST APIs; multi-turn context, ownership isolation, archive, soft delete and failure handling |
 | `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
 | `scheduled-report-flow.integration.test.ts` | Scheduler → `BullMqReportQueue` → queue → worker processor → `RunReportJobUseCase` → `GenerateReportUseCase` |
+| `report-delivery-flow.integration.test.ts` | The real M15 stack → real PDFKit → real `WhatsAppCloudReportSender` against a real local provider → on failure, real M25 recipient resolution → real notification documents read back through the M21 list API; proves the PDF genuinely reaches the provider, that business data never leaves in the message payload, that a provider outage costs the delivery but not the analytics snapshot, that the failure notification is tenant-scoped and carries no phone number or credential, and that an unconfigured deployment still generates reports and notifies nobody |
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
 | `activity-log-triggers.integration.test.ts` | Real integration, report-settings and report use cases → `RecordActivityUseCase` → real Firestore activity-log repository → read back through the real list/get use cases; proves each of the six triggers fires, that nothing sensitive reaches the audit document, and that a failing audit write leaves the business write persisted |
 | `notification-triggers.integration.test.ts` | Real create-integration and generate-tools use cases (the latter over the real Swagger pipeline) → `CreateNotificationUseCase` → real Firestore notification repository → read back through the real list/get/mark/delete use cases; proves both triggers notify the acting user, that a rejected business rule or failed generation writes nothing, that ownership isolates users in both directions, and that a failing notification write leaves the business write persisted |
@@ -593,19 +651,20 @@ These suites verify that the real modules fit together, rather than testing each
 | `hybrid-tool-search.integration.test.ts` | Real `SwaggerToolPipeline` → real Redis tool cache **and** real vector indexing → real Tool Registry → real `SearchToolsUseCase` → real `LangGraphAiWorkflow`; proves generation writes both keys, that OpenAI Tool Selection receives at most 8 candidates from a 60-tool registry, that tools and vectors never cross applications, that regeneration drops vectors for removed operations while surviving tools keep theirs, that an unavailable embedding service still leaves a working chat, and that a pre-Milestone-24 tool set is backfilled without the discovering turn ever waiting for it |
 | `access-control-flow.integration.test.ts` | HTTP → real Access Control controllers and use cases → real Firestore `ai_roles`/`ai_permissions` repositories → real `RedisPermissionCacheInvalidator`, then a protected route behind the real `requirePermission` → `CheckPermissionUseCase` → `CachedPermissionRepository` → the untouched Milestone 7 `FirestorePermissionRepository`; proves a role created and granted through the API is authorized on the *next* request, that revoking, deactivating and remapping take effect immediately, that the predefined roles still resolve from the frozen matrix and cannot be shadowed, and that roles and permissions are isolated between companies in both directions |
 
-Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), and the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
+Only the true outer edges are stood in for, each for a reason that is not the code under test: **OpenAI** (cannot be called from a test — the language model and report narrator are scripted fakes behind their ports), **Redis and Firestore** (in-memory fakes behind the repositories' own narrow structural interfaces — the repository implementations themselves are real), **BullMQ** (a fake implementing its narrow client interface), the **customer API** (a real local `node:http` server, so outbound requests, headers and retries genuinely happen), and the **WhatsApp provider** (the same — a real local server, so the multipart upload, the Authorization header, the retries and the backoff schedule are exercised for real; no WhatsApp credentials and no outbound network are ever involved). Shared fakes and fixtures live in `test/helpers/`, which the `*.test.ts` glob does not pick up.
 
 Because authentication is the first middleware on every router, the route-level tests exercise the genuine route files without ever reaching a composition root — so they need no environment configuration at all.
 
 ## Roadmap
 
-Milestones 1–25 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; and with Notification Recipient Resolution (M25) **every deferred `Create Activity Log` and `Create Notification` node in the architecture's flow diagrams is now implemented**, apart from the one that depends on a delivery mechanism that does not exist. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–26 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; and with WhatsApp Report Delivery (M26) **every node of the frozen Report Generation Flow is implemented, and every row of the notification trigger table now fires**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
-- **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture, and `report_settings` has no destination field. This is also the only thing still blocking the **"Report Delivery Failed"** notification: its recipient became resolvable in Milestone 25, but there is no delivery that can fail
+- **Report storage / `infrastructure/storage/`** — the generated PDF is delivered (M26) and then discarded; it is never persisted, so there is no way to re-read yesterday's report. The architecture names the directory but defines no retention period, bucket, access rule or download endpoint. Milestone 26 deliberately sends the document as an uploaded attachment rather than as a public URL, so nothing currently depends on this
+- **Per-company WhatsApp credentials** — delivery uses one platform-level WhatsApp Business Account for every tenant. The architecture defines no per-company provider configuration, no collection to hold it and no API to manage it
 - **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
 - `MULTI_TOOL` intent — reserved for version 2
 - The activity-log trigger table's optional per-chat-turn rows ("User Sent Message", "AI Generated Response"), which fire on every turn and would double the Firestore writes per message
 - **Notification preferences and `redirectPath`** — who wants which notification, and where clicking one leads. Neither is defined anywhere in the architecture: there is no preferences collection or API, and no frontend route map the backend could populate `redirectPath` from
-- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely
+- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely

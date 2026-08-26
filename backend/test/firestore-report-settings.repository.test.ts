@@ -16,6 +16,7 @@ const settings = (overrides: Partial<ReportSettings> = {}): ReportSettings => ({
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } },
@@ -176,4 +177,57 @@ test("listEnabledAcrossCompanies returns an empty list when nothing is enabled",
   const repository = new FirestoreReportSettingsRepository(client);
 
   assert.deepEqual(await repository.listEnabledAcrossCompanies(), []);
+});
+
+// --------------------------------------------------------------------------
+// Milestone 26 — deliveryDestination
+// --------------------------------------------------------------------------
+
+test("round-trips the delivery destination", async () => {
+  const { client, documents } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.create(settings({ deliveryDestination: "+14155550123" }));
+
+  assert.equal(documents.get("rs-1")!.deliveryDestination, "+14155550123");
+  assert.equal((await repository.findById("company-1", "rs-1"))!.deliveryDestination, "+14155550123");
+});
+
+test("omits the key entirely when there is no destination, because Firestore rejects undefined", async () => {
+  const { client, documents } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.create(settings({ deliveryDestination: undefined }));
+
+  const stored = documents.get("rs-1")!;
+
+  // `set({ deliveryDestination: undefined })` throws in the real SDK, so the
+  // key has to be absent rather than present-and-undefined.
+  assert.equal("deliveryDestination" in stored, false);
+  assert.equal(Object.values(stored).includes(undefined), false);
+});
+
+test("a document stored before the field existed reads back without one", async () => {
+  const { client } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.create(settings({ deliveryDestination: undefined }));
+
+  const loaded = await repository.findById("company-1", "rs-1");
+
+  assert.equal(loaded!.deliveryDestination, undefined);
+  // Everything else about a legacy document is still perfectly usable — which
+  // is why report generation reports it as an undeliverable setting rather
+  // than refusing to load it.
+  assert.equal(loaded!.isEnabled, true);
+});
+
+test("an update can add a destination to a document that had none", async () => {
+  const { client, documents } = createClient();
+  const repository = new FirestoreReportSettingsRepository(client);
+
+  await repository.create(settings({ deliveryDestination: undefined }));
+  await repository.update(settings({ deliveryDestination: "+919876543210" }));
+
+  assert.equal(documents.get("rs-1")!.deliveryDestination, "+919876543210");
 });

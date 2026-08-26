@@ -7,6 +7,8 @@ import { ChartJsChartRenderer } from "../../src/infrastructure/reports/chartjs-c
 import { PdfKitReportRenderer } from "../../src/infrastructure/reports/pdfkit-report-renderer.js";
 import { RedisToolRegistryRepository } from "../../src/infrastructure/redis/tool-registry.repository.js";
 import type { ActivityLogger } from "../../src/modules/activity-logs/domain/ports/activity-logger.js";
+import type { SystemNotifier } from "../../src/modules/notifications/domain/ports/system-notifier.js";
+import type { ReportDeliveryPort } from "../../src/modules/reports/domain/ports/report-delivery.js";
 import { ExecuteToolUseCase } from "../../src/modules/ai/tools/usecase/execute-tool.usecase.js";
 import { GetToolByIdUseCase } from "../../src/modules/ai/tools/usecase/get-tool-by-id.usecase.js";
 import { RegisterToolsUseCase } from "../../src/modules/ai/tools/usecase/register-tools.usecase.js";
@@ -102,6 +104,10 @@ export type ReportStackHarness = {
    * behaviour is unchanged.
    */
   activityLogger?: ActivityLogger;
+  /** Milestone 25, same convention: undefined means "a caller that does not notify". */
+  systemNotifier?: SystemNotifier;
+  /** Milestone 26, same convention: undefined means "a caller that does not deliver". */
+  reportDelivery?: ReportDeliveryPort;
 };
 
 export const buildReportStack = async (harness: ReportStackHarness = {}) => {
@@ -176,7 +182,9 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
     new PdfKitReportRenderer(),
     new SaveAnalyticsSnapshotUseCase(analyticsRepository),
     getIntegration,
-    harness.activityLogger
+    harness.activityLogger,
+    harness.systemNotifier,
+    harness.reportDelivery
   );
 
   return {

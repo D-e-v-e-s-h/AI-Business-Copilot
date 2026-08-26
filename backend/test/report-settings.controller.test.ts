@@ -40,6 +40,7 @@ const sample: ReportSettings = {
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } },
@@ -54,6 +55,7 @@ const validBody = {
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } }
@@ -302,4 +304,120 @@ test("PATCH /report-settings/:reportSettingId - rejects an empty body", async ()
 
   assert.equal(status, 400);
   assert.equal(data.error.code, "VALIDATION_ERROR");
+});
+
+// --------------------------------------------------------------------------
+// Milestone 26 — deliveryDestination over the real route chain
+// --------------------------------------------------------------------------
+
+test("POST /report-settings - carries the delivery destination through to the use case and back", async () => {
+  const app = express();
+  app.use(express.json());
+
+  let captured: any;
+  app.post(
+    "/report-settings",
+    authenticateJwt({ verificationKey: secret }),
+    requirePermission("report-settings:update", { checkPermission: alwaysAllow }),
+    validateRequest({ body: createReportSettingsRequestSchema }),
+    createReportSettingsController({
+      execute: async (input) => {
+        captured = input;
+        return sample;
+      }
+    })
+  );
+
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Admin" });
+  const { status, data } = await sendRequest(app, "/report-settings", { token, method: "POST", body: validBody });
+
+  assert.equal(status, 201);
+  assert.equal(captured.deliveryDestination, "+919876543210");
+  // Read back by the owner, who has to be able to see and correct the number.
+  assert.equal(data.data.deliveryDestination, "+919876543210");
+});
+
+test("POST /report-settings - a WHATSAPP body with no destination is rejected by validation", async () => {
+  const app = express();
+  app.use(express.json());
+
+  let reached = false;
+  app.post(
+    "/report-settings",
+    authenticateJwt({ verificationKey: secret }),
+    requirePermission("report-settings:update", { checkPermission: alwaysAllow }),
+    validateRequest({ body: createReportSettingsRequestSchema }),
+    createReportSettingsController({
+      execute: async () => {
+        reached = true;
+        return sample;
+      }
+    })
+  );
+
+  const { deliveryDestination, ...withoutDestination } = validBody;
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Admin" });
+  const { status, data } = await sendRequest(app, "/report-settings", {
+    token,
+    method: "POST",
+    body: withoutDestination
+  });
+
+  assert.equal(status, 400);
+  assert.equal(data.error.code, "VALIDATION_ERROR");
+  assert.ok(data.error.fields["body.deliveryDestination"]);
+  assert.equal(reached, false, "an undeliverable configuration must never reach the use case");
+});
+
+test("POST /report-settings - a malformed destination is rejected with a field-level error", async () => {
+  const app = express();
+  app.use(express.json());
+
+  app.post(
+    "/report-settings",
+    authenticateJwt({ verificationKey: secret }),
+    requirePermission("report-settings:update", { checkPermission: alwaysAllow }),
+    validateRequest({ body: createReportSettingsRequestSchema }),
+    createReportSettingsController({ execute: async () => sample })
+  );
+
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Admin" });
+  const { status, data } = await sendRequest(app, "/report-settings", {
+    token,
+    method: "POST",
+    body: { ...validBody, deliveryDestination: "9876543210" }
+  });
+
+  assert.equal(status, 400);
+  assert.match(data.error.fields["body.deliveryDestination"], /E\.164/);
+});
+
+test("PATCH /report-settings/:id - updates the destination on its own", async () => {
+  const app = express();
+  app.use(express.json());
+
+  let captured: any;
+  app.patch(
+    "/report-settings/:reportSettingId",
+    authenticateJwt({ verificationKey: secret }),
+    requirePermission("report-settings:update", { checkPermission: alwaysAllow }),
+    validateRequest({ params: reportSettingIdParamsSchema, body: updateReportSettingsRequestSchema }),
+    updateReportSettingsController({
+      execute: async (input) => {
+        captured = input;
+        return { ...sample, deliveryDestination: "+14155550123" };
+      }
+    })
+  );
+
+  const token = await createToken({ userId: "user-1", companyId: "company-1", role: "Admin" });
+  const { status, data } = await sendRequest(app, "/report-settings/rs-1", {
+    token,
+    method: "PATCH",
+    body: { deliveryDestination: "+14155550123" }
+  });
+
+  assert.equal(status, 200);
+  assert.equal(captured.deliveryDestination, "+14155550123");
+  assert.equal(data.data.deliveryDestination, "+14155550123");
 });

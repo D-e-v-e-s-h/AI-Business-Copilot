@@ -11,6 +11,7 @@ const validBody = {
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } }
@@ -151,4 +152,75 @@ test("update - rejects an empty payload", () => {
 test("update - rejects changing applicationId or companyId", () => {
   assert.equal(updateReportSettingsRequestSchema.safeParse({ applicationId: "app-2" }).success, false);
   assert.equal(updateReportSettingsRequestSchema.safeParse({ companyId: "company-2" }).success, false);
+});
+
+// --------------------------------------------------------------------------
+// Milestone 26 — deliveryDestination
+// --------------------------------------------------------------------------
+
+test("create - requires deliveryDestination when deliveryChannel is WHATSAPP", () => {
+  const { deliveryDestination, ...withoutDestination } = validBody;
+  const result = createReportSettingsRequestSchema.safeParse(withoutDestination);
+
+  assert.equal(result.success, false);
+  assert(!result.success);
+
+  // The issue is reported on the field the client would have to add, not on the
+  // object as a whole, so validateRequest's `{ field: message }` envelope names
+  // something actionable.
+  assert.deepEqual(result.error.issues[0]!.path, ["deliveryDestination"]);
+});
+
+test("create - rejects a destination that is not a bare E.164 number", () => {
+  for (const destination of ["9876543210", "+91 98765 43210", "whatsapp:+919876543210", "+919876543210,+14155550123"]) {
+    const result = createReportSettingsRequestSchema.safeParse({ ...validBody, deliveryDestination: destination });
+
+    assert.equal(result.success, false, `${destination} should be rejected`);
+  }
+});
+
+test("create - accepts the architecture's example destination shape", () => {
+  // Architecture_Design.excalidraw's report_settings example carries a masked
+  // Indian number; the shape is "+" then digits.
+  assert.equal(
+    createReportSettingsRequestSchema.safeParse({ ...validBody, deliveryDestination: "+919876543210" }).success,
+    true
+  );
+});
+
+test("create - rejects an empty destination rather than storing one", () => {
+  assert.equal(createReportSettingsRequestSchema.safeParse({ ...validBody, deliveryDestination: "" }).success, false);
+  assert.equal(createReportSettingsRequestSchema.safeParse({ ...validBody, deliveryDestination: "   " }).success, false);
+});
+
+test("create - rejects an unreasonably long destination before it reaches the domain rule", () => {
+  assert.equal(
+    createReportSettingsRequestSchema.safeParse({ ...validBody, deliveryDestination: `+${"9".repeat(80)}` }).success,
+    false
+  );
+});
+
+test("update - accepts a destination on its own", () => {
+  const result = updateReportSettingsRequestSchema.safeParse({ deliveryDestination: "+14155550123" });
+
+  assert.equal(result.success, true);
+});
+
+test("update - rejects a malformed destination", () => {
+  assert.equal(updateReportSettingsRequestSchema.safeParse({ deliveryDestination: "0123" }).success, false);
+});
+
+test("update - rejects clearing the destination, which is what the architecture forbids", () => {
+  // `deliveryDestination is required when deliveryChannel = WHATSAPP`, so there
+  // is deliberately no null/empty spelling that removes it.
+  assert.equal(updateReportSettingsRequestSchema.safeParse({ deliveryDestination: null }).success, false);
+  assert.equal(updateReportSettingsRequestSchema.safeParse({ deliveryDestination: "" }).success, false);
+});
+
+test("update - a body containing only a destination still satisfies the at-least-one-field rule", () => {
+  const result = updateReportSettingsRequestSchema.safeParse({ deliveryDestination: "+14155550123" });
+
+  assert.equal(result.success, true);
+  assert(result.success);
+  assert.deepEqual(Object.keys(result.data), ["deliveryDestination"]);
 });

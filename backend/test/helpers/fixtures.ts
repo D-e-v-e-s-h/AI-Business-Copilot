@@ -62,6 +62,7 @@ export const reportSettings = (overrides: Partial<ReportSettings> = {}): ReportS
   timezone: "UTC",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend", "categoryWiseSales", "topProducts", "lowStockProducts"],
   sectionToolMapping: {
     salesTrend: "tool-sales",

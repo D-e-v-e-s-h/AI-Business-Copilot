@@ -5,6 +5,7 @@ import { AVAILABLE_PERMISSIONS } from "../src/modules/ai-permissions/domain/cons
 import { DEFAULT_PERMISSION_MATRIX } from "../src/modules/ai-permissions/domain/constants/default-permission-matrix.js";
 import {
   INTEGRATION_NOTIFICATION_PERMISSION,
+  REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION,
   REPORT_NOTIFICATION_PERMISSION
 } from "../src/modules/notifications/domain/constants/system-notification-audience.js";
 import type { NotificationRecipientResolver } from "../src/modules/notifications/domain/ports/notification-recipient-resolver.js";
@@ -43,11 +44,15 @@ const entry = {
 // The audience constants
 // --------------------------------------------------------------------------
 
-test("both audience permissions are in the frozen Final Permission List", () => {
+test("every audience permission is in the frozen Final Permission List", () => {
   // A permission outside the vocabulary could never be granted to a role
   // (Milestone 22 validates against exactly this list), so an audience naming
   // one would silently resolve to nobody, forever.
-  for (const permission of [REPORT_NOTIFICATION_PERMISSION, INTEGRATION_NOTIFICATION_PERMISSION]) {
+  for (const permission of [
+    REPORT_NOTIFICATION_PERMISSION,
+    INTEGRATION_NOTIFICATION_PERMISSION,
+    REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION
+  ]) {
     assert.ok(
       (AVAILABLE_PERMISSIONS as readonly string[]).includes(permission),
       `${permission} is not a grantable permission`
@@ -55,10 +60,14 @@ test("both audience permissions are in the frozen Final Permission List", () => 
   }
 });
 
-test("both audience permissions are held by at least one default role", () => {
+test("every audience permission is held by at least one default role", () => {
   // Otherwise a company that has not configured custom roles would never
   // receive a scheduled notification at all.
-  for (const permission of [REPORT_NOTIFICATION_PERMISSION, INTEGRATION_NOTIFICATION_PERMISSION]) {
+  for (const permission of [
+    REPORT_NOTIFICATION_PERMISSION,
+    INTEGRATION_NOTIFICATION_PERMISSION,
+    REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION
+  ]) {
     const roles = Object.entries(DEFAULT_PERMISSION_MATRIX)
       .filter(([, permissions]) => permissions.includes(permission))
       .map(([role]) => role);

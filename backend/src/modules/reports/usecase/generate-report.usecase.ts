@@ -1,8 +1,11 @@
 import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
 import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import type { Analytics } from "../../analytics/domain/entities/analytics.entity.js";
-import { REPORT_NOTIFICATION_PERMISSION } from "../../notifications/domain/constants/system-notification-audience.js";
-import type { SystemNotifier } from "../../notifications/domain/ports/system-notifier.js";
+import {
+  REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION,
+  REPORT_NOTIFICATION_PERMISSION
+} from "../../notifications/domain/constants/system-notification-audience.js";
+import type { SystemNotificationRecord, SystemNotifier } from "../../notifications/domain/ports/system-notifier.js";
 import type {
   ReportSectionKey,
   ReportSettings
@@ -19,10 +22,12 @@ import { REPORT_SECTION_TITLES } from "../domain/entities/report.entity.js";
 import type { AnalyticsSnapshotWriterPort } from "../domain/ports/analytics-snapshot-writer.js";
 import type { ApplicationNameLookupPort } from "../domain/ports/application-lookup.js";
 import type { ChartRendererPort } from "../domain/ports/chart-renderer.js";
+import type { ReportDeliveryPort, ReportDeliveryResult } from "../domain/ports/report-delivery.js";
 import type { ReportNarrativeInput, ReportNarratorPort } from "../domain/ports/report-narrator.js";
 import type { ReportPdfRendererPort } from "../domain/ports/report-pdf-renderer.js";
 import type { ReportSettingsLookupPort } from "../domain/ports/report-settings-lookup.js";
 import type { ToolExecutionPort, ToolLookupPort } from "../domain/ports/tool-execution.js";
+import { describeUndeliverableSettings } from "../domain/services/report-delivery-policy.service.js";
 import { isValidReportDate } from "../domain/services/report-date.service.js";
 import { buildAnalyticsMetrics } from "../domain/services/report-metrics.service.js";
 import {
@@ -51,6 +56,12 @@ export type GenerateReportResult =
       businessSummary: string;
       recommendations: string[];
       analytics: Analytics;
+      /**
+       * What became of the "Send WhatsApp Report" step. Always present on a
+       * generated report — including as a `SKIPPED` result for a caller that
+       * wired no delivery at all — so the outcome is never simply absent.
+       */
+      delivery: ReportDeliveryResult;
     };
 
 const unavailable = (reason: string): ReportSectionData<never> => ({ status: "UNAVAILABLE", reason });
@@ -64,13 +75,14 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const NARRATIVE_FALLBACK = "A business summary could not be generated for this report.";
 
 /**
- * Architecture_Design.excalidraw "Report Generation Flow", minus the one part
- * still excluded — WhatsApp delivery. Scheduling arrived in Milestone 16, the
- * activity log step in Milestone 20 and the notification step in Milestone 25:
+ * Architecture_Design.excalidraw "Report Generation Flow", complete. Scheduling
+ * arrived in Milestone 16, the activity log step in Milestone 20, the
+ * notification step in Milestone 25 and WhatsApp delivery in Milestone 26:
  *
  *   Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
  *     → Raw API response → sectionFieldMapping normalization
- *     → Charts / AI narratives → PDFKit → Store Analytics
+ *     → Charts / AI narratives → PDFKit → Send WhatsApp Report
+ *     → Store Analytics → Create Activity Log → Create Notification
  *
  * Invoked internally (no REST route): neither the Excalidraw REPORT SETTINGS
  * API table nor the frozen permission matrix defines a generate-report endpoint
@@ -93,7 +105,13 @@ export class GenerateReportUseCase {
     private readonly analyticsWriter: AnalyticsSnapshotWriterPort,
     private readonly applicationNameLookup: ApplicationNameLookupPort,
     private readonly activityLogger?: ActivityLogger,
-    private readonly systemNotifier?: SystemNotifier
+    private readonly systemNotifier?: SystemNotifier,
+    /**
+     * Milestone 26. Optional for the same reason `activityLogger` and
+     * `systemNotifier` are: a caller that wires no delivery behaves exactly as
+     * this use case did before the step existed.
+     */
+    private readonly reportDelivery?: ReportDeliveryPort
   ) {}
 
   public async execute(input: GenerateReportInput): Promise<GenerateReportResult> {
@@ -152,9 +170,10 @@ export class GenerateReportUseCase {
     ]);
 
     const application = await this.applicationNameLookup.execute(input.companyId, input.applicationId).catch(() => null);
+    const applicationName = application?.applicationName ?? input.applicationId;
 
     const pdf = await this.pdfRenderer.render({
-      applicationName: application?.applicationName ?? settings.applicationId,
+      applicationName,
       date,
       businessSummary,
       recommendations,
@@ -162,6 +181,14 @@ export class GenerateReportUseCase {
       salesTrendChart,
       categoryWiseSalesChart
     });
+
+    // Excalidraw Report Generation Flow: "Generate PDF (PDFKit) → Send WhatsApp
+    // Report → Store Analytics". The step sits exactly where the diagram puts
+    // it, but it is explicitly *not* a gate on what follows: the three steps
+    // after it record that a report was produced, which remains true whether or
+    // not it reached a phone. A failed send must never cost the company its
+    // analytics snapshot, its audit entry or its "report generated" notice.
+    const delivery = await this.deliverReport(settings, input, date, applicationName, pdf);
 
     const analytics = await this.analyticsWriter.execute({
       companyId: input.companyId,
@@ -212,10 +239,99 @@ export class GenerateReportUseCase {
     await this.systemNotifier?.notifySystem({
       companyId: input.companyId,
       permission: REPORT_NOTIFICATION_PERMISSION,
-      message: `The ${date} report for "${application?.applicationName ?? input.applicationId}" has been generated.`
+      message: `The ${date} report for "${applicationName}" has been generated.`
     });
 
-    return { status: "GENERATED", date, pdf, sections, businessSummary, recommendations, analytics };
+    // Excalidraw notification trigger table: "Report Delivery Failed → Notify
+    // the owner about delivery failure", the row its own Recipient column
+    // marked "Deferred until WhatsApp delivery exists".
+    //
+    // Sent only for FAILED — never for SKIPPED, which means delivery was not
+    // attempted for a platform-level reason nobody in this company could act
+    // on. Sent *after* the success notice rather than instead of it: both facts
+    // are true, and the owner needs to know the report exists as well as that
+    // it did not arrive.
+    //
+    // The reason is a status code or a settings field, never a phone number, a
+    // token or a provider response body.
+    if (delivery.status === "FAILED") {
+      await this.notifySystemSafely({
+        companyId: input.companyId,
+        permission: REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION,
+        type: "FAILURE",
+        message: `The ${date} report for "${applicationName}" could not be delivered. ${delivery.reason}`
+      });
+    }
+
+    return { status: "GENERATED", date, pdf, sections, businessSummary, recommendations, analytics, delivery };
+  }
+
+  /**
+   * "Send WhatsApp Report", isolated three ways over:
+   *
+   *  - no port wired → the step is skipped and the report is unchanged;
+   *  - the company's own settings cannot address a message → FAILED without a
+   *    call, so an unconfigured destination is reported rather than sent
+   *    somewhere;
+   *  - the port rejects in violation of its never-throws contract → FAILED.
+   *
+   * The last one is the guarantee that matters most: after this method, report
+   * generation always continues to the analytics snapshot.
+   */
+  private async deliverReport(
+    settings: ReportSettings,
+    input: GenerateReportInput,
+    date: string,
+    applicationName: string,
+    pdf: Buffer
+  ): Promise<ReportDeliveryResult> {
+    if (!this.reportDelivery) {
+      return { status: "SKIPPED", reason: "No report delivery is wired for this caller." };
+    }
+
+    const undeliverable = describeUndeliverableSettings(settings);
+
+    if (undeliverable) {
+      return { status: "FAILED", reason: undeliverable, attempts: 0 };
+    }
+
+    try {
+      return await this.reportDelivery.deliver({
+        companyId: input.companyId,
+        applicationId: input.applicationId,
+        applicationName,
+        date,
+        channel: settings.deliveryChannel,
+        // Non-null by construction: `describeUndeliverableSettings` above
+        // returns a reason for every channel that requires a destination and
+        // has none.
+        destination: settings.deliveryDestination!,
+        pdf
+      });
+    } catch (error) {
+      return {
+        status: "FAILED",
+        reason: `The delivery channel failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
+        attempts: 0
+      };
+    }
+  }
+
+  /**
+   * `SystemNotifier.notifySystem` never rejects by contract, and the "Report
+   * Generated" call above relies on that contract unchanged. This one adds a
+   * guard anyway, because it runs on the failure path: a delivery failure that
+   * also lost its notification would be an event with no trace at all.
+   */
+  private async notifySystemSafely(record: SystemNotificationRecord): Promise<void> {
+    try {
+      await this.systemNotifier?.notifySystem(record);
+    } catch (error) {
+      console.error(
+        `Failed to notify report delivery failure (company=${record.companyId}):`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
   }
 
   /**

@@ -18,6 +18,7 @@ const existingSettings: ReportSettings = {
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } },
@@ -57,6 +58,7 @@ const validCreateInput = {
   timezone: "Asia/Kolkata",
   reportFrequency: "DAILY" as const,
   deliveryChannel: "WHATSAPP" as const,
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend" as const],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } }
@@ -243,4 +245,133 @@ test("update - another company cannot update these settings", async () => {
 
   assert.equal(error.statusCode, 404);
   assert.equal(repository.stored[0]?.isEnabled, true);
+});
+
+// --------------------------------------------------------------------------
+// Milestone 26 — deliveryDestination on the merged document
+// --------------------------------------------------------------------------
+
+test("create - persists the delivery destination", async () => {
+  const repository = createRepository();
+  const useCase = new CreateReportSettingsUseCase(repository, allowAnyApplication);
+
+  await useCase.execute(validCreateInput);
+
+  assert.equal(repository.stored[0]!.deliveryDestination, "+919876543210");
+});
+
+test("create - rejects a WHATSAPP setting with no destination, even from a direct caller", async () => {
+  // The DTO enforces this too; the use case repeats it so the rule holds for
+  // any caller, not only one that came through the route.
+  const repository = createRepository();
+  const useCase = new CreateReportSettingsUseCase(repository, allowAnyApplication);
+  const { deliveryDestination, ...withoutDestination } = validCreateInput;
+
+  await assert.rejects(
+    useCase.execute(withoutDestination),
+    (error: AppError) => {
+      assert.equal(error.statusCode, 400);
+      assert.deepEqual(Object.keys(error.fields as Record<string, string>), ["deliveryDestination"]);
+
+      return true;
+    }
+  );
+
+  assert.equal(repository.stored.length, 0, "an undeliverable setting must not be stored");
+});
+
+test("create - rejects a malformed destination from a direct caller", async () => {
+  const repository = createRepository();
+  const useCase = new CreateReportSettingsUseCase(repository, allowAnyApplication);
+
+  await assert.rejects(
+    useCase.execute({ ...validCreateInput, deliveryDestination: "9876543210" }),
+    (error: AppError) => error.statusCode === 400
+  );
+});
+
+test("update - replaces the destination and keeps everything else", async () => {
+  const repository = createRepository([existingSettings]);
+  const useCase = new UpdateReportSettingsUseCase(repository);
+
+  const updated = await useCase.execute({
+    companyId: "company-1",
+    userId: "user-1",
+    reportSettingId: "rs-1",
+    deliveryDestination: "+14155550123"
+  });
+
+  assert.equal(updated.deliveryDestination, "+14155550123");
+  assert.equal(updated.deliveryChannel, existingSettings.deliveryChannel);
+  assert.equal(updated.reportTime, existingSettings.reportTime);
+});
+
+test("update - a partial update that does not mention the destination preserves it", async () => {
+  const repository = createRepository([existingSettings]);
+  const useCase = new UpdateReportSettingsUseCase(repository);
+
+  const updated = await useCase.execute({
+    companyId: "company-1",
+    userId: "user-1",
+    reportSettingId: "rs-1",
+    reportTime: "09:30"
+  });
+
+  assert.equal(updated.deliveryDestination, "+919876543210");
+});
+
+test("update - rejects a change that would leave a WHATSAPP setting with no destination", async () => {
+  // The stored document predates Milestone 26 and carries no destination; a
+  // PATCH of an unrelated field is the moment that has to be caught, because
+  // the merged document is what will be written.
+  const repository = createRepository([{ ...existingSettings, deliveryDestination: undefined }]);
+  const useCase = new UpdateReportSettingsUseCase(repository);
+
+  await assert.rejects(
+    useCase.execute({ companyId: "company-1", userId: "user-1", reportSettingId: "rs-1", reportTime: "09:30" }),
+    (error: AppError) => {
+      assert.equal(error.statusCode, 400);
+      assert.deepEqual(Object.keys(error.fields as Record<string, string>), ["deliveryDestination"]);
+
+      return true;
+    }
+  );
+
+  assert.equal(repository.stored[0]!.reportTime, "08:00", "the rejected update must not be written");
+});
+
+test("update - a legacy document can be repaired by supplying the destination", async () => {
+  const repository = createRepository([{ ...existingSettings, deliveryDestination: undefined }]);
+  const useCase = new UpdateReportSettingsUseCase(repository);
+
+  const updated = await useCase.execute({
+    companyId: "company-1",
+    userId: "user-1",
+    reportSettingId: "rs-1",
+    deliveryDestination: "+919876543210"
+  });
+
+  assert.equal(updated.deliveryDestination, "+919876543210");
+});
+
+test("update - records deliveryDestination as a changed field name, never its value", async () => {
+  const recorded: Array<{ metadata?: Record<string, unknown> }> = [];
+  const repository = createRepository([existingSettings]);
+  const useCase = new UpdateReportSettingsUseCase(repository, {
+    record: async (entry) => void recorded.push({ metadata: entry.metadata })
+  });
+
+  await useCase.execute({
+    companyId: "company-1",
+    userId: "user-1",
+    reportSettingId: "rs-1",
+    deliveryDestination: "+14155550123"
+  });
+
+  const metadata = recorded[0]!.metadata!;
+
+  assert.deepEqual(metadata.updatedFields, ["deliveryDestination"]);
+  // A phone number is the one genuinely personal value on this document, and an
+  // activity log is company-wide readable.
+  assert.equal(JSON.stringify(metadata).includes("+14155550123"), false);
 });

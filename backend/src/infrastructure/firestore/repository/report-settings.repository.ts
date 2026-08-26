@@ -31,6 +31,15 @@ export interface ReportSettingsFirestoreClient {
 }
 
 /**
+ * Firestore rejects `undefined` as a field value outright, so an absent
+ * optional field has to be an absent *key*. `deliveryDestination` is the first
+ * such field on this document (Milestone 26), and it is genuinely absent on
+ * every settings document written before that milestone.
+ */
+const toDocument = (reportSettings: ReportSettings): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(reportSettings).filter(([, value]) => value !== undefined));
+
+/**
  * Firestore-backed ReportSettingsRepository, following
  * FirestoreIntegrationRepository's narrow structural client interface so tests
  * can inject a fake without the Firebase SDK. Both reads are company-scoped:
@@ -43,14 +52,14 @@ export class FirestoreReportSettingsRepository implements ReportSettingsReposito
     await this.firestoreClient
       .collection(REPORT_SETTINGS_COLLECTION)
       .doc(reportSettings.reportSettingId)
-      .set({ ...reportSettings });
+      .set(toDocument(reportSettings));
   }
 
   public async update(reportSettings: ReportSettings): Promise<void> {
     await this.firestoreClient
       .collection(REPORT_SETTINGS_COLLECTION)
       .doc(reportSettings.reportSettingId)
-      .set({ ...reportSettings });
+      .set(toDocument(reportSettings));
   }
 
   public async findById(companyId: string, reportSettingId: string): Promise<ReportSettings | null> {

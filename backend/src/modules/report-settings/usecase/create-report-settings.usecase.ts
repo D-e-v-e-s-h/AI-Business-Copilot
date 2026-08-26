@@ -12,6 +12,7 @@ import type {
   SectionToolMapping
 } from "../domain/entities/report-settings.entity.js";
 import type { ReportSettingsRepository } from "../domain/repository/report-settings.repository.js";
+import { findDeliveryDestinationErrors } from "../domain/services/delivery-destination.service.js";
 import { findIncompleteSectionMappings } from "../domain/services/section-mapping.service.js";
 
 export type CreateReportSettingsInput = {
@@ -22,6 +23,7 @@ export type CreateReportSettingsInput = {
   timezone: string;
   reportFrequency: ReportFrequency;
   deliveryChannel: ReportDeliveryChannel;
+  deliveryDestination?: string;
   selectedSections: ReportSectionKey[];
   sectionToolMapping: SectionToolMapping;
   sectionFieldMapping: SectionFieldMapping;
@@ -37,14 +39,16 @@ export class CreateReportSettingsUseCase {
     // Throws 404 NOT_FOUND for a missing or cross-company applicationId.
     await this.applicationLookup.execute(input.companyId, input.applicationId);
 
-    const mappingErrors = findIncompleteSectionMappings(
-      input.selectedSections,
-      input.sectionToolMapping,
-      input.sectionFieldMapping
-    );
+    const errors = {
+      ...findIncompleteSectionMappings(input.selectedSections, input.sectionToolMapping, input.sectionFieldMapping),
+      // Also enforced by the create DTO. Repeated here so the rule holds for
+      // any caller of the use case, and so create and update apply one rule
+      // from one place rather than two that can drift.
+      ...findDeliveryDestinationErrors(input.deliveryChannel, input.deliveryDestination)
+    };
 
-    if (Object.keys(mappingErrors).length > 0) {
-      throw new AppError("Validation failed", 400, ERROR_CODES.VALIDATION_ERROR, mappingErrors);
+    if (Object.keys(errors).length > 0) {
+      throw new AppError("Validation failed", 400, ERROR_CODES.VALIDATION_ERROR, errors);
     }
 
     // "Report Settings (1 per application)" — Architecture_Design.excalidraw.
@@ -65,6 +69,7 @@ export class CreateReportSettingsUseCase {
       timezone: input.timezone,
       reportFrequency: input.reportFrequency,
       deliveryChannel: input.deliveryChannel,
+      deliveryDestination: input.deliveryDestination,
       selectedSections: input.selectedSections,
       sectionToolMapping: input.sectionToolMapping,
       sectionFieldMapping: input.sectionFieldMapping,

@@ -5,6 +5,7 @@ import {
   REPORT_FREQUENCIES,
   REPORT_SECTIONS
 } from "../domain/entities/report-settings.entity.js";
+import { findDeliveryDestinationErrors } from "../domain/services/delivery-destination.service.js";
 import { sectionFieldMappingSchema, sectionToolMappingSchema } from "./section-field-mapping.schema.js";
 
 export const reportTimeSchema = z
@@ -40,6 +41,12 @@ export const selectedSectionsSchema = z
     message: "selectedSections must not contain duplicates"
   });
 
+/**
+ * Trimmed but not otherwise normalised: E.164 is already a canonical form, so
+ * there is nothing to reformat and no local-number dialect to interpret.
+ */
+export const deliveryDestinationSchema = z.string().trim().min(1, "deliveryDestination must not be empty").max(20);
+
 export const createReportSettingsRequestSchema = z
   .object({
     applicationId: z.string().trim().min(1, "applicationId is required").max(200),
@@ -48,10 +55,22 @@ export const createReportSettingsRequestSchema = z
     timezone: timezoneSchema,
     reportFrequency: z.enum(REPORT_FREQUENCIES),
     deliveryChannel: z.enum(REPORT_DELIVERY_CHANNELS),
+    deliveryDestination: deliveryDestinationSchema.optional(),
     selectedSections: selectedSectionsSchema,
     sectionToolMapping: sectionToolMappingSchema,
     sectionFieldMapping: sectionFieldMappingSchema
   })
-  .strict();
+  .strict()
+  // "Required when deliveryChannel = WHATSAPP" is a relationship between two
+  // fields, so it cannot live on either field's own schema. The rule itself
+  // stays in the domain service, which the use cases re-apply to the merged
+  // document on PATCH.
+  .superRefine((body, context) => {
+    for (const [path, message] of Object.entries(
+      findDeliveryDestinationErrors(body.deliveryChannel, body.deliveryDestination)
+    )) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    }
+  });
 
 export type CreateReportSettingsRequest = z.infer<typeof createReportSettingsRequestSchema>;

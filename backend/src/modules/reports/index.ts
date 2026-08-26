@@ -1,10 +1,12 @@
 import { env } from "../../config/env.js";
+import { resolveWhatsAppConfig } from "../../config/whatsapp.js";
 import { OpenAiReportNarrator } from "../../infrastructure/llm/openai-report-narrator.js";
 import { getOpenAiClient } from "../../infrastructure/llm/openai-client.js";
 import { getReportQueue } from "../../infrastructure/queue/client.js";
 import { BullMqReportQueue } from "../../infrastructure/queue/report-queue.js";
 import { ChartJsChartRenderer } from "../../infrastructure/reports/chartjs-chart-renderer.js";
 import { PdfKitReportRenderer } from "../../infrastructure/reports/pdfkit-report-renderer.js";
+import { WhatsAppCloudReportSender } from "../../infrastructure/whatsapp/whatsapp-cloud-report-sender.js";
 import { getActivityLogger } from "../activity-logs/index.js";
 import { getSaveAnalyticsSnapshotUseCase } from "../analytics/index.js";
 import { getExecuteToolUseCase, getGetToolByIdUseCase } from "../ai/tools/index.js";
@@ -12,6 +14,7 @@ import { getGetIntegrationUseCase } from "../integrations/index.js";
 import { getSystemNotifier } from "../notifications/index.js";
 import { getGetReportSettingsUseCase, getListActiveReportSettingsUseCase } from "../report-settings/index.js";
 import type { ChartRendererPort } from "./domain/ports/chart-renderer.js";
+import type { ReportDeliveryPort } from "./domain/ports/report-delivery.js";
 import type { ReportNarratorPort } from "./domain/ports/report-narrator.js";
 import type { ReportPdfRendererPort } from "./domain/ports/report-pdf-renderer.js";
 import { GenerateReportUseCase } from "./usecase/generate-report.usecase.js";
@@ -21,6 +24,7 @@ import { ScheduleDueReportsUseCase } from "./usecase/schedule-due-reports.usecas
 let chartRenderer: ChartRendererPort | undefined;
 let pdfRenderer: ReportPdfRendererPort | undefined;
 let narrator: ReportNarratorPort | undefined;
+let reportDelivery: ReportDeliveryPort | undefined;
 
 /**
  * Lazily-built composition root, deliberately not constructed at module import
@@ -53,6 +57,32 @@ const getReportNarrator = (): ReportNarratorPort => {
 };
 
 /**
+ * Milestone 26. Always constructed, even when WhatsApp is not configured: the
+ * sender itself reports "not configured" as a SKIPPED delivery, so there is one
+ * code path rather than a wired-versus-unwired branch that only production can
+ * take.
+ *
+ * A *partly* configured deployment is warned about exactly once, by variable
+ * name and never by value — a token, a phone number id and a template name are
+ * all credentials or account identifiers.
+ */
+const getReportDelivery = (): ReportDeliveryPort => {
+  if (!reportDelivery) {
+    const resolution = resolveWhatsAppConfig(env);
+
+    if (!resolution.configured && resolution.missing.length > 0) {
+      console.warn(
+        `WhatsApp report delivery is disabled: ${resolution.missing.join(", ")} ${resolution.missing.length === 1 ? "is" : "are"} not set.`
+      );
+    }
+
+    reportDelivery = new WhatsAppCloudReportSender(resolution);
+  }
+
+  return reportDelivery;
+};
+
+/**
  * Report generation is internal — no REST route and no dedicated AI permission
  * exist for it in the architecture, so it is exposed as a use case for the
  * future scheduling milestone to call.
@@ -68,7 +98,8 @@ export const getGenerateReportUseCase = (): GenerateReportUseCase =>
     getSaveAnalyticsSnapshotUseCase(),
     getGetIntegrationUseCase(),
     getActivityLogger(),
-    getSystemNotifier()
+    getSystemNotifier(),
+    getReportDelivery()
   );
 
 /**

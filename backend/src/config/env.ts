@@ -4,6 +4,13 @@ import { z } from "zod";
 
 import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
+import {
+  whatsAppAccessTokenSchema,
+  whatsAppApiBaseUrlSchema,
+  whatsAppPhoneNumberIdSchema,
+  whatsAppTemplateLanguageSchema,
+  whatsAppTemplateNameSchema
+} from "./whatsapp.js";
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -30,7 +37,14 @@ const environmentSchema = z.object({
   OPENAI_EMBEDDING_MODEL: embeddingModelSchema,
   OPENAI_EMBEDDING_DIMENSIONS: embeddingDimensionsSchema,
   REPORT_WORKER_CONCURRENCY: reportWorkerConcurrencySchema,
-  SWAGGER_SYNC_WORKER_CONCURRENCY: swaggerSyncWorkerConcurrencySchema
+  SWAGGER_SYNC_WORKER_CONCURRENCY: swaggerSyncWorkerConcurrencySchema,
+  // Milestone 26 — WhatsApp report delivery. All three credentials are
+  // optional: delivery is opt-in and the application boots without it.
+  WHATSAPP_API_BASE_URL: whatsAppApiBaseUrlSchema,
+  WHATSAPP_ACCESS_TOKEN: whatsAppAccessTokenSchema,
+  WHATSAPP_PHONE_NUMBER_ID: whatsAppPhoneNumberIdSchema,
+  WHATSAPP_TEMPLATE_NAME: whatsAppTemplateNameSchema,
+  WHATSAPP_TEMPLATE_LANGUAGE: whatsAppTemplateLanguageSchema
 });
 
 const parsedEnvironment = environmentSchema.safeParse(process.env);

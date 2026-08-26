@@ -77,9 +77,10 @@ export type SectionFieldMapping = {
  * response be normalized deterministically, without convention-based guessing
  * and without requiring the customer to change their API.
  *
- * `reportTime`, `timezone`, `reportFrequency` and `deliveryChannel` are stored
- * and exposed here but not acted upon: scheduling and WhatsApp delivery are
- * out of scope for this milestone.
+ * `reportTime` and `timezone` drive the Milestone 16 scheduler;
+ * `deliveryChannel` and `deliveryDestination` drive Milestone 26 delivery.
+ * `reportFrequency` is stored and exposed but not acted upon beyond its single
+ * defined value.
  */
 export interface ReportSettings {
   reportSettingId: string;
@@ -92,6 +93,21 @@ export interface ReportSettings {
   timezone: string;
   reportFrequency: ReportFrequency;
   deliveryChannel: ReportDeliveryChannel;
+  /**
+   * Where the generated report is sent. Architecture_Design.excalidraw:
+   * "deliveryDestination is required when deliveryChannel = WHATSAPP. For
+   * WHATSAPP, this stores a single E.164 phone number."
+   *
+   * Optional on the *entity* even though it is required for every channel that
+   * currently exists, because the field was added in Milestone 26 and documents
+   * written before it genuinely do not carry one — the Firestore repository
+   * casts stored data straight to this interface, so typing it `string` would
+   * be a claim the data cannot honour. The requirement is enforced where it can
+   * actually be checked: `findDeliveryDestinationErrors` on every write, and
+   * again at delivery time, where a legacy document reports a configuration
+   * failure instead of silently sending nowhere.
+   */
+  deliveryDestination?: string;
   selectedSections: ReportSectionKey[];
   sectionToolMapping: SectionToolMapping;
   sectionFieldMapping: SectionFieldMapping;

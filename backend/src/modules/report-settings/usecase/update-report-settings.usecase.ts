@@ -10,6 +10,7 @@ import type {
   SectionToolMapping
 } from "../domain/entities/report-settings.entity.js";
 import type { ReportSettingsRepository } from "../domain/repository/report-settings.repository.js";
+import { findDeliveryDestinationErrors } from "../domain/services/delivery-destination.service.js";
 import { findIncompleteSectionMappings } from "../domain/services/section-mapping.service.js";
 
 export type UpdateReportSettingsInput = {
@@ -22,6 +23,7 @@ export type UpdateReportSettingsInput = {
   timezone?: string;
   reportFrequency?: ReportFrequency;
   deliveryChannel?: ReportDeliveryChannel;
+  deliveryDestination?: string;
   selectedSections?: ReportSectionKey[];
   sectionToolMapping?: SectionToolMapping;
   sectionFieldMapping?: SectionFieldMapping;
@@ -61,20 +63,24 @@ export class UpdateReportSettingsUseCase {
       timezone: input.timezone ?? existing.timezone,
       reportFrequency: input.reportFrequency ?? existing.reportFrequency,
       deliveryChannel: input.deliveryChannel ?? existing.deliveryChannel,
+      deliveryDestination: input.deliveryDestination ?? existing.deliveryDestination,
       selectedSections: input.selectedSections ?? existing.selectedSections,
       sectionToolMapping: input.sectionToolMapping ?? existing.sectionToolMapping,
       sectionFieldMapping: input.sectionFieldMapping ?? existing.sectionFieldMapping,
       updatedAt: new Date().toISOString()
     };
 
-    const mappingErrors = findIncompleteSectionMappings(
-      merged.selectedSections,
-      merged.sectionToolMapping,
-      merged.sectionFieldMapping
-    );
+    const errors = {
+      ...findIncompleteSectionMappings(merged.selectedSections, merged.sectionToolMapping, merged.sectionFieldMapping),
+      // Checked against the merged document for the same reason the mappings
+      // are: a PATCH that only switches `deliveryChannel` has to be rejected
+      // when the stored document carries no destination for the new channel,
+      // even though the body on its own looks valid.
+      ...findDeliveryDestinationErrors(merged.deliveryChannel, merged.deliveryDestination)
+    };
 
-    if (Object.keys(mappingErrors).length > 0) {
-      throw new AppError("Validation failed", 400, ERROR_CODES.VALIDATION_ERROR, mappingErrors);
+    if (Object.keys(errors).length > 0) {
+      throw new AppError("Validation failed", 400, ERROR_CODES.VALIDATION_ERROR, errors);
     }
 
     await this.reportSettingsRepository.update(merged);

@@ -17,6 +17,7 @@ const settings = (overrides: Partial<ReportSettings> = {}): ReportSettings => ({
   timezone: "UTC",
   reportFrequency: "DAILY",
   deliveryChannel: "WHATSAPP",
+  deliveryDestination: "+919876543210",
   selectedSections: ["salesTrend"],
   sectionToolMapping: { salesTrend: "tool-1" },
   sectionFieldMapping: { salesTrend: { labelField: "month", valueField: "total_sales" } },
