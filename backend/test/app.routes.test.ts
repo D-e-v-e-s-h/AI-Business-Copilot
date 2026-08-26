@@ -224,6 +224,29 @@ test("every route runs authentication → authorization → validation → contr
   }
 });
 
+test("every mount records the caller in the recipient directory, straight after authenticating", () => {
+  // Milestone 25. The directory is only as complete as the surface that feeds
+  // it, so a router that authenticates but forgets to observe would silently
+  // shrink the audience of every scheduled notification for that tenant — with
+  // nothing failing. This asserts the pairing on the real route files.
+  for (const [mountPath, { router }] of Object.entries(EXPECTED_ROUTES)) {
+    const middlewareLayers = layersOf(router).filter((layer) => !layer.route && !nestedRouterOf(layer));
+
+    assert.equal(
+      middlewareLayers.length,
+      2,
+      `${mountPath} should register exactly authenticateJwt() then observeNotificationRecipient()`
+    );
+
+    // Both are registered with .use() before any route or sub-router, so they
+    // are the first two layers and every path beneath the mount inherits them.
+    const [first, second] = layersOf(router);
+    assert.equal(first?.route, undefined, `${mountPath} does not authenticate before its first route`);
+    assert.equal(second?.route, undefined, `${mountPath} does not observe before its first route`);
+    assert.equal(nestedRouterOf(second!), undefined, `${mountPath} mounts a sub-router before observing`);
+  }
+});
+
 test("every mounted route rejects an unauthenticated request with the standard 401 envelope", async () => {
   for (const [method, path] of PROBE_PATHS) {
     const response = await request(app, path, { method });

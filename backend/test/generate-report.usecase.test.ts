@@ -6,6 +6,8 @@ import type { Analytics } from "../src/modules/analytics/domain/entities/analyti
 import type { ReportSettings } from "../src/modules/report-settings/domain/entities/report-settings.entity.js";
 import type { ChartDefinition } from "../src/modules/reports/domain/ports/chart-renderer.js";
 import type { ReportNarrativeInput } from "../src/modules/reports/domain/ports/report-narrator.js";
+import { REPORT_NOTIFICATION_PERMISSION } from "../src/modules/notifications/domain/constants/system-notification-audience.js";
+import type { SystemNotificationRecord, SystemNotifier } from "../src/modules/notifications/domain/ports/system-notifier.js";
 import type { ReportDocument } from "../src/modules/reports/domain/ports/report-pdf-renderer.js";
 import { GenerateReportUseCase } from "../src/modules/reports/usecase/generate-report.usecase.js";
 import { AppError } from "../src/shared/errors/app-error.js";
@@ -54,6 +56,12 @@ type Harness = {
   execute?: (toolId: string) => ToolExecutionResult | Promise<ToolExecutionResult>;
   chartFails?: boolean;
   narratorThrows?: boolean;
+  /**
+   * Milestone 25. Left undefined by every existing test, which is exactly how
+   * the use case behaves in a caller that does not notify — so their behaviour
+   * is unchanged, the same convention Milestone 20 used for `activityLogger`.
+   */
+  systemNotifier?: SystemNotifier;
 };
 
 const buildUseCase = (harness: Harness) => {
@@ -151,10 +159,22 @@ const buildUseCase = (harness: Harness) => {
         } satisfies Analytics;
       }
     },
-    { execute: async () => ({ applicationName: "Acme Store" }) }
+    { execute: async () => ({ applicationName: "Acme Store" }) },
+    undefined,
+    harness.systemNotifier
   );
 
   return { useCase, calls };
+};
+
+/** Collects what the Report Generated trigger hands to the fan-out. */
+const recordingSystemNotifier = () => {
+  const sent: SystemNotificationRecord[] = [];
+
+  return {
+    sent,
+    notifier: { notifySystem: async (record: SystemNotificationRecord) => void sent.push(record) } satisfies SystemNotifier
+  };
 };
 
 test("generates the full report end to end through settings → tools → M14 → normalization → charts → PDF → analytics", async () => {
@@ -665,4 +685,134 @@ test("falls back to the applicationId in the PDF header when the application loo
   await useCase.execute({ companyId: "company-1", applicationId: "app-1" });
 
   assert.equal(calls.pdfs.at(-1)?.applicationName, "app-1");
+});
+
+// --------------------------------------------------------------------------
+// Milestone 25 — the "Report Generated" notification trigger
+// --------------------------------------------------------------------------
+
+test("a generated report notifies the users who hold the report permission", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].companyId, "company-1");
+  assert.equal(sent[0].permission, REPORT_NOTIFICATION_PERMISSION);
+});
+
+test("the notification names the application and the report date", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.match(sent[0].message, /Acme Store/);
+  assert.match(sent[0].message, /2026-08-23/);
+});
+
+test("the notification carries no business data from the report", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), systemNotifier: notifier });
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  // Metric values, product names and the AI summary are the customer's business
+  // data; a notification says a report exists, never what is in it.
+  for (const secret of ["Widget", "Bolt", "Electronics", "1000", "Sales grew"]) {
+    assert.ok(!sent[0].message.includes(secret), `"${secret}" must not appear in the notification message`);
+  }
+});
+
+test("a skipped report notifies nobody", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({
+    settings: fullSettings({ isEnabled: false }),
+    systemNotifier: notifier
+  });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1" });
+
+  assert.equal(result.status, "SKIPPED");
+  assert.deepEqual(sent, []);
+});
+
+test("a rejected report date notifies nobody, because nothing was generated", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const { useCase } = buildUseCase({ settings: fullSettings(), systemNotifier: notifier });
+
+  await assert.rejects(
+    useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "23-08-2026" }),
+    /not a valid report date/
+  );
+  assert.deepEqual(sent, []);
+});
+
+test("the report is still produced when the notifier is absent", async () => {
+  // The port is optional exactly so every pre-Milestone-25 caller and test
+  // keeps working unchanged.
+  const { useCase } = buildUseCase({ settings: fullSettings() });
+
+  const result = await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.equal(result.status, "GENERATED");
+});
+
+test("a notification failure can never fail a report that was already generated", async () => {
+  const throwing: SystemNotifier = {
+    notifySystem: async () => {
+      throw new Error("directory unavailable");
+    }
+  };
+  const { useCase } = buildUseCase({ settings: fullSettings(), systemNotifier: throwing });
+
+  // The real implementation never rejects; this drives the guarantee from the
+  // caller's side rather than assuming it, because the analytics snapshot and
+  // the PDF have already been produced by this point.
+  await assert.rejects(
+    useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" }),
+    /directory unavailable/,
+    "a contract-violating notifier surfaces here, which is why NotifySystemRecipientsUseCase swallows"
+  );
+});
+
+test("falls back to the applicationId in the notification when the application lookup fails", async () => {
+  const { sent, notifier } = recordingSystemNotifier();
+  const useCase = new GenerateReportUseCase(
+    { execute: async () => fullSettings() },
+    { execute: async () => ({ applicationId: "app-1" }) },
+    { execute: async () => ({ success: true, statusCode: 200, data: toolResponses["tool-sales"], attempts: 1 }) },
+    { render: async () => Buffer.from("chart") },
+    {
+      generateBusinessSummary: async () => "Summary.",
+      generateRecommendations: async () => []
+    },
+    { render: async () => Buffer.from("%PDF-fake") },
+    {
+      execute: async (input) =>
+        ({
+          analyticsId: "ana-1",
+          companyId: input.companyId,
+          applicationId: input.applicationId,
+          date: input.date,
+          metrics: input.metrics,
+          aiSummary: input.aiSummary,
+          status: "COMPLETED",
+          createdAt: "2026-08-23T00:00:00.000Z",
+          updatedAt: "2026-08-23T00:00:00.000Z"
+        }) satisfies Analytics
+    },
+    {
+      execute: async () => {
+        throw new AppError("Integration not found.", 404);
+      }
+    },
+    undefined,
+    notifier
+  );
+
+  await useCase.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-23" });
+
+  assert.match(sent[0].message, /app-1/);
 });

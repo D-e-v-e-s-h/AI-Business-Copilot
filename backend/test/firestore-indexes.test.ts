@@ -11,6 +11,7 @@ import { FirestoreAnalyticsRepository } from "../src/infrastructure/firestore/re
 import { FirestoreConversationRepository } from "../src/infrastructure/firestore/repository/conversation.repository.js";
 import { FirestoreIntegrationRepository } from "../src/infrastructure/firestore/repository/integration.repository.js";
 import { FirestoreMessageRepository } from "../src/infrastructure/firestore/repository/message.repository.js";
+import { FirestoreNotificationRecipientRepository } from "../src/infrastructure/firestore/repository/notification-recipient.repository.js";
 import { FirestoreNotificationRepository } from "../src/infrastructure/firestore/repository/notification.repository.js";
 import { FirestorePermissionRepository } from "../src/infrastructure/firestore/repository/permission.repository.js";
 import { FirestoreReportSettingsRepository } from "../src/infrastructure/firestore/repository/report-settings.repository.js";
@@ -209,6 +210,13 @@ const captureRepositoryQueries = async (): Promise<RecordedQuery[]> => {
   await notifications.markAllRead(owner, "2026-08-26T00:00:00.000Z");
   await notifications.deleteAll(owner);
 
+  // Milestone 25. Equality-only by construction (its structural client accepts
+  // `"=="` and nothing else), so it needs no composite index — but it is driven
+  // here anyway, because "needs no index" is a claim this file verifies rather
+  // than one it takes on trust.
+  const recipients = new FirestoreNotificationRecipientRepository(firestore);
+  await recipients.listByCompany(company);
+
   const reportSettings = new FirestoreReportSettingsRepository(firestore);
   await reportSettings.findByApplication(company, "app_001");
   await reportSettings.listEnabledAcrossCompanies();
@@ -354,6 +362,10 @@ test("a document-id read is not a query and needs no index", async () => {
   await new FirestoreAnalyticsRepository(firestore).findById(company, "analytics_001");
   await new FirestoreNotificationRepository(firestore).findById(owner, "ntf_001");
   await new FirestoreConversationRepository(firestore).findById(owner, "conv_001");
+  // Milestone 25's `findByUser` is in this family rather than the query one: it
+  // reads the document by its deterministic id, which is precisely why the
+  // directory's per-user lookup costs no index.
+  await new FirestoreNotificationRecipientRepository(firestore).findByUser(company, "usr_001");
 
   // This is why the `findById` family is absent from the coverage driver above,
   // and why no index in the file mentions a document id.

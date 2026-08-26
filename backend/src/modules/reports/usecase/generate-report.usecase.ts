@@ -1,6 +1,8 @@
 import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
 import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import type { Analytics } from "../../analytics/domain/entities/analytics.entity.js";
+import { REPORT_NOTIFICATION_PERMISSION } from "../../notifications/domain/constants/system-notification-audience.js";
+import type { SystemNotifier } from "../../notifications/domain/ports/system-notifier.js";
 import type {
   ReportSectionKey,
   ReportSettings
@@ -62,9 +64,9 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const NARRATIVE_FALLBACK = "A business summary could not be generated for this report.";
 
 /**
- * Architecture_Design.excalidraw "Report Generation Flow", minus the parts still
- * excluded (WhatsApp delivery, notification — scheduling arrived in Milestone 16
- * and the activity log step in Milestone 20):
+ * Architecture_Design.excalidraw "Report Generation Flow", minus the one part
+ * still excluded — WhatsApp delivery. Scheduling arrived in Milestone 16, the
+ * activity log step in Milestone 20 and the notification step in Milestone 25:
  *
  *   Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
  *     → Raw API response → sectionFieldMapping normalization
@@ -90,7 +92,8 @@ export class GenerateReportUseCase {
     private readonly pdfRenderer: ReportPdfRendererPort,
     private readonly analyticsWriter: AnalyticsSnapshotWriterPort,
     private readonly applicationNameLookup: ApplicationNameLookupPort,
-    private readonly activityLogger?: ActivityLogger
+    private readonly activityLogger?: ActivityLogger,
+    private readonly systemNotifier?: SystemNotifier
   ) {}
 
   public async execute(input: GenerateReportInput): Promise<GenerateReportResult> {
@@ -191,6 +194,25 @@ export class GenerateReportUseCase {
           (section) => sections[section].status === "AVAILABLE"
         )
       }
+    });
+
+    // Excalidraw notification trigger table: "Report Generated → Notify that the
+    // daily report has been generated → Users with required report permission",
+    // and the "Create Notification" node of the Daily Analytics Report flow —
+    // the step Milestone 21 deferred for want of a recipient.
+    //
+    // There is no acting user here, so the recipients are resolved from the
+    // `notification_recipients` directory by permission and each gets their own
+    // ordinary notification document (approved decisions 6 and 8). Reached only
+    // on the GENERATED branch, for the same reason as the audit entry above.
+    //
+    // The message carries the application's name and the report date only —
+    // never a metric, a product name or any other row of the report, which are
+    // the customer's business data.
+    await this.systemNotifier?.notifySystem({
+      companyId: input.companyId,
+      permission: REPORT_NOTIFICATION_PERMISSION,
+      message: `The ${date} report for "${application?.applicationName ?? input.applicationId}" has been generated.`
     });
 
     return { status: "GENERATED", date, pdf, sections, businessSummary, recommendations, analytics };

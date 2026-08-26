@@ -21,3 +21,18 @@ export const silenceConsoleError = (collect?: (...args: unknown[]) => void): (()
     console.error = original;
   };
 };
+
+/**
+ * The same for `console.warn`, which Milestone 25 uses for the one outcome that
+ * is unusual but not an error: a system event whose company has no resolvable
+ * recipients.
+ */
+export const silenceConsoleWarn = (collect?: (...args: unknown[]) => void): (() => void) => {
+  const original = console.warn;
+
+  console.warn = (...args: unknown[]) => collect?.(...args);
+
+  return () => {
+    console.warn = original;
+  };
+};

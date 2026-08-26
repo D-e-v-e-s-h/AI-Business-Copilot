@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 23 — Firestore Composite Indexes**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 25 — Notification Recipient Resolution**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -58,7 +58,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M24)
+## Implemented modules (M1–M25)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -83,10 +83,40 @@ Two separate planes that never mix:
 | **Swagger change detection / sync** | 18 | Six-hourly cron that re-hashes every syncable integration's Swagger and regenerates tools only when it changed; deterministic tool IDs |
 | **Conversation & message persistence** | 19 | Chat turns are stored in Firestore; conversation context feeds the workflow; the full Chat REST surface (list/get/update/archive/soft-delete conversations, read messages) |
 | **Activity logs** | 20 | Permanent audit trail written by six business triggers through an internal port; two read-only endpoints with combinable filters |
-| **Notifications** | 21 | Per-user notifications written by two business triggers through an internal port; the full six-endpoint REST surface with read/unread and clear-all |
+| **Notifications** | 21 | Per-user notifications written by business triggers through an internal port; the full six-endpoint REST surface with read/unread and clear-all |
 | **Access control** | 22 | Custom AI role management and per-role permission assignment; targeted permission-cache invalidation so a change takes effect on the next request |
 | **Firestore composite indexes** | 23 | `firestore.indexes.json` + `firebase.json` for the two equality-plus-range read paths, pinned against drift by an observational test |
 | **Hybrid tool search** | 24 | Keyword token-overlap fused with OpenAI vector similarity, capped at 8 candidates; embeddings indexed on tool generation/sync, lazily backfilled, and degrading to keyword-only on any failure |
+| **Notification recipient resolution** | 25 | `notification_recipients` — an observed-user directory fed by verified JWTs — plus permission-based resolution and fan-out, which unblocks the report-generated and integration-failed notification triggers and the scheduled Swagger-sync activity log |
+
+### Notification recipient resolution (Milestone 25)
+
+```
+Any authenticated request
+    → authenticateJwt → observeNotificationRecipient (deferred, never awaited)
+    → RecordNotificationRecipientUseCase  (Redis-throttled)
+    → notification_recipients (Firestore)
+
+System / scheduled event (no JWT)
+    → SystemNotifier.notifySystem({ companyId, permission, message })
+    → ResolveNotificationRecipientsUseCase
+        → notification_recipients (companyId)
+        → CheckPermissionUseCase (M7, unchanged) per distinct role
+        → userId[]
+    → Notifier.notify(...) once per recipient
+    → notifications (ordinary user-owned documents, identical in shape to a
+      Milestone 21 one)
+```
+
+- **The problem it closes.** Three trigger-table rows had no way to name a recipient: the report scheduler and the Swagger-sync cron have no JWT, and the design defined no place to look up who a company's users are. Milestone 21 deferred them rather than invent a users collection, a `SYSTEM` recipient or a last-acting-user rule.
+- **`notification_recipients` is an observed-user directory, not a user-management system.** Every field comes from a token the backend already verified (`companyId`, `userId`, `role`), so it introduces no new data — only somewhere to look that data up when no request is in flight. The JWT remains the source of truth for identity, there are no REST endpoints for it, and **no email, phone number, credential or other PII is stored** (`email` is parsed by the auth middleware and deliberately never forwarded).
+- **The consequence, stated plainly:** it knows the users who have made an authenticated request to the Copilot, and no others. A company whose Admin has never opened the Copilot resolves to no recipients, and that event notifies nobody — logged, never invented.
+- **Recording cannot delay or fail a request.** The middleware calls `next()` first and defers the write with `setImmediate`, so *nothing* — not even the composition root — runs on the request's stack; `observe` never rejects, and the middleware carries a second `catch` so a detached rejection can never take the process down.
+- **Throttled through Redis** with `SET key value EX 300 NX`, the same window as the Milestone 7 permission cache, so a busy user costs one Firestore write per window instead of one per request. The **role is part of the key**, so a promotion or demotion is recorded on the user's very next request rather than up to a window later — a stale role is a wrongly-addressed notification, not merely a stale timestamp. A **Redis failure skips the recording** rather than forcing it: failing open would turn every authenticated request into a Firestore read plus write for the duration of the outage, a second and larger failure caused by the first.
+- **Recipient ids are deterministic** — `recipient_<sha256(companyId + userId)>` — so two instances observing the same user at the same moment converge on one document. A duplicated directory entry would mean a duplicated notification for that user on every system event, forever.
+- **The audience is a permission, not a new vocabulary.** Report notifications go to roles holding `report-settings:view`; integration-failure notifications to roles holding `integration:view`. Both are read by the same rule — the noun in the architecture's Recipient column names a permission namespace, and that namespace's *view* permission is the audience — so the mapping is not a judgement call per trigger. Both come from the frozen Final Permission List and are resolved through Milestone 7's **untouched** `CheckPermissionUseCase`, so a company's custom AI roles are included exactly as its own RBAC configuration implies, and the audience of a notification can never drift from the authorization model that governs the thing being announced. The check runs once per distinct role, not once per user.
+- **Fan-out writes ordinary user-owned documents.** There is no broadcast recipient and no company-wide notification: each resolved user gets a document indistinguishable from a Milestone 21 one, so `isRead`, delete, `unreadCount`, the `companyId` + `userId` ownership rule and all six frozen endpoints keep working exactly as they shipped. Fan-out is bounded at 200 recipients and isolated per recipient.
+- **Nothing here can fail a business operation.** `observe`, `execute` (resolution) and `notifySystem` all resolve unconditionally, each implemented once rather than at the call sites — a report that has already been generated is never failed because its notifications could not be addressed.
 
 ### Hybrid tool search (Milestone 24)
 
@@ -150,18 +180,18 @@ DELETE /api/notifications/:notificationId
 DELETE /api/notifications
 ```
 
-- **Two triggers**, exactly the trigger-table rows that carry a real authenticated user: **integration created** and **tools generated**. The other three rows are deferred, and the reason is structural rather than a matter of effort — see below.
-- **A notification needs a recipient the architecture cannot supply for the other three triggers.** "Report Generated" runs on the Milestone 16 scheduler and "Integration Failed" on the Milestone 18 Swagger-sync cron; neither has a JWT, and their queue payloads deliberately carry no user. Milestone 20's `SYSTEM` actor does not transfer: an audit log records *who acted*, but a notification addressed to `SYSTEM` is one no human can read. There is **no users collection** anywhere in the design, so "notify the owner" has no lookup to resolve. Rather than invent a users collection, a broadcast recipient or a last-acting-user rule, those rows wait for a defined recipient-resolution mechanism. "Report Delivery Failed" is unreachable regardless — WhatsApp delivery does not exist.
+- **Four of the five triggers are live.** Milestone 21 implemented the two rows that carry a real authenticated user — **integration created** and **tools generated** — because a notification needs a recipient and the design then had nowhere to look one up. Milestone 25 added that lookup and with it **report generated** and **integration failed**; the recipient rules for all four are in the architecture's own trigger table. See *Notification recipient resolution* above.
+- **"Report Delivery Failed" is still deferred**, and not for want of a recipient: WhatsApp delivery does not exist, so there is no delivery that can fail.
 - **Notifying never fails the business operation.** The `Notifier` port's contract is that `notify` does not reject, implemented once in `CreateNotificationUseCase` rather than at each call site — so no trigger needs its own `try`/`catch` and a trigger added later cannot start out unguarded. A failure is logged with identifiers and a message only, never the notification text. A rejected business rule (a duplicate name) and a failed generate-tools run write nothing at all: notifications are created *after* success.
-- **Emitted from the use case, not the controller**, so a notification follows the business operation rather than the HTTP shape. The recipient is the acting `userId` from the verified JWT, alongside `companyId`.
+- **Emitted from the use case, not the controller**, so a notification follows the business operation rather than the HTTP shape. For a user-initiated trigger the recipient is the acting `userId` from the verified JWT; for a scheduled one it is every user of the company whose role holds the relevant permission (Milestone 25).
 - **Everything is scoped by `companyId` + `userId`**, enforced in the repository rather than only in the use cases. A notification owned by another user, another company, or one that does not exist all produce the same 404, and "all" in the two bulk rows can only ever mean the caller's own notifications — `?userId=` is rejected as an unknown parameter rather than honoured.
-- **`type` is `SUCCESS | FAILURE`**, derived from the architecture's example document and its "success/failure notification" wording rather than a wider invented UI set. Only `SUCCESS` is currently emitted; `FAILURE` is declared so the deferred failure triggers will not have to widen a vocabulary that already has documents in it.
+- **`type` is `SUCCESS | FAILURE`**, derived from the architecture's example document and its "success/failure notification" wording rather than a wider invented UI set. `FAILURE` was declared but unassigned until Milestone 25 — the integration-failure trigger is its first user, which is exactly why the vocabulary was not narrowed to `SUCCESS` when it had no second value.
 - **`redirectPath` is always `null`.** The field is part of the frozen collection, but no frontend route map exists in either design document, and the backend will not invent a path it cannot verify. Populating it later needs no schema change.
 - **Deletes are hard**, unlike Milestone 19's conversations. That difference follows the architecture: conversations are explicitly a "soft delete" and have a `status` field to hold it, while these rows say plainly "Delete a specific notification" / "Delete (clear) all notifications" and the collection has no status field — soft-deleting would mean adding a field to a frozen collection.
 - **`unreadCount` accompanies the standard pagination envelope**, computed over the owner's whole collection rather than the returned page, so a bell badge reads the same whether the client is paging or filtering. `?isRead=` is a strict `true`/`false` enum, not a coerced boolean — `?isRead=false` coerced would have meant `true`.
 - Results are newest-first with `notificationId` as a deterministic tie-breaker, so pagination cannot show or skip the same document twice when timestamps collide. Bulk mark-read and clear-all are issued in bounded 50-document chunks.
 - Messages are bounded and whitespace-normalised by a pure domain service, and carry an application name and a tool count only — never credentials, base or Swagger URLs, or tool endpoints.
-- **There is no write endpoint.** The architecture's trigger table is labelled "Internal (Not Exposed)", so notifications are created only through the internal port — the same shape as the Tool Registry, Tool Execution, report generation and the activity-log write path.
+- **There is no write endpoint.** The architecture's trigger table is labelled "Internal (Not Exposed)", so notifications are created only through the internal ports (`Notifier` for user-initiated triggers, `SystemNotifier` for scheduled ones) — the same shape as the Tool Registry, Tool Execution, report generation and the activity-log write path.
 - **No WebSocket or realtime delivery.** The architecture scopes WebSockets to chat and defines no notification event, connection or reconnect contract; clients poll `GET /api/notifications`.
 
 ### Activity logs (Milestone 20)
@@ -236,7 +266,7 @@ BullMQ job scheduler (cron, every 6 hours)
 - **Bounded retries.** `attempts: 3` (one attempt plus the frozen `MAX_RETRIES = 2`) with exponential backoff. A retry is safe because a sync is idempotent by construction: an unchanged hash regenerates nothing, and a changed hash rebuilds the same deterministic set from the same document.
 - Sync-worker concurrency is set by `SWAGGER_SYNC_WORKER_CONCURRENCY` (default 1, capped at 20); the scan tick stays serial. Queues, workers and shutdown mirror Milestone 16 exactly, and the report and Swagger-sync queues are started and closed independently so one unreachable queue never disables the other.
 
-Activity log and notification steps of this scheduled flow remain deferred. Both modules now exist, but the sync has no user: its notification would have no recipient (see Milestone 21), and its activity log was explicitly kept out of that milestone's scope.
+Both deferred steps of this scheduled flow arrived in Milestone 25, on different branches and as different triggers. The **activity log** is written on the *hash changed* branch, attributed to `SYSTEM` and shaped identically to the one the manual `GenerateToolsUseCase` writes, so the audit trail does not describe the same event two ways depending on who triggered it; the unchanged branch still logs nothing, because nothing changed. The **notification** is the trigger table's "Integration Failed" row, so it belongs to the failure path — and fires only on the **ACTIVE → FAILED transition**. That guard is load-bearing: `FAILED` is a syncable status, so a broken Swagger URL is re-queued every cycle and each job is retried, and without it one unreachable host would notify every admin several times a day for as long as it stayed broken. A successful sync restores `ACTIVE`, which re-arms the transition so the next genuine failure is announced again.
 
 ### Reports (Milestone 15)
 
@@ -264,7 +294,7 @@ Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
 - The four sections are fetched **concurrently** and are failure-isolated: a failing tool, a failed chart render, or an unavailable OpenAI degrades only its own part of the report.
 - The report date is validated as a real calendar date (`YYYY-MM-DD`) by a pure domain service before any tool call or persistence.
 
-Report generation is **internal** (no REST endpoint or permission is defined for it) and returns the PDF as a buffer. It is driven on demand or by the Milestone 16 scheduler below; WhatsApp delivery is later work.
+Report generation is **internal** (no REST endpoint or permission is defined for it) and returns the PDF as a buffer. It is driven on demand or by the Milestone 16 scheduler below; WhatsApp delivery is later work. A generated report writes its activity log (Milestone 20) and, since Milestone 25, notifies every user of the company who holds `report-settings:view` — naming the application and the report date only, never a metric, a product or the AI summary. A skipped or failed run notifies nobody.
 
 ### Report scheduling (Milestone 16)
 
@@ -437,12 +467,13 @@ src/
 │   ├── firestore/     Firestore client + repositories
 │   ├── llm/           OpenAI client, language model adapter, LangGraph workflow, report narrator
 │   ├── queue/         BullMQ queues/workers, report queue adapter
-│   ├── redis/         Redis client, tool cache, tool registry, permission cache
+│   ├── redis/         Redis client, tool cache, tool registry, permission cache, recipient-observation throttle
 │   └── reports/       Chart.js renderer, PDFKit renderer
 ├── jobs/              report.job.ts, swagger-sync.job.ts — scheduled background work
 ├── modules/
 │   ├── activity-logs/ Audit trail (two read APIs + internal ActivityLogger port)
-│   ├── notifications/ Per-user notifications (six REST APIs + internal Notifier port)
+│   ├── notifications/ Per-user notifications (six REST APIs + internal Notifier and SystemNotifier ports)
+│   ├── notification-recipients/ Observed-user directory + recipient resolution (internal only)
 │   ├── ai/graph/      LangGraph workflow (domain ports, use case)
 │   ├── ai/tools/      Tool Registry + Tool Execution + Hybrid Tool Search
 │   ├── ai-permissions/ Permission enforcement (M7) + available-permission and per-role permission APIs (M22)
@@ -529,7 +560,7 @@ Index builds run in the background; `GET /api/analytics` and the unfiltered `GET
 
 The set is not maintained by hand. `test/firestore-indexes.test.ts` drives every Firestore repository through every query-issuing method and every reachable filter combination against a recording client, then asserts that each captured equality-plus-range query is covered by an index in the file — and that no declared index is unused.
 
-That pins automatically: any change to the shape of a query the driver already exercises, a removed or altered index, a stale index left behind, and — for the eight repositories whose structural client interface accepts `"=="` only — the introduction of a range filter at all, since that requires widening the operator union, which a source scan asserts against. It does **not** pin a *new* query-issuing method or a *new* filter field on `activity_logs` or `analytics`, the two repositories that are already range-capable: the driver enumerates their calls by hand, so extending either one means extending the driver in the same change, or the new query goes uncaptured and its index can be missed.
+That pins automatically: any change to the shape of a query the driver already exercises, a removed or altered index, a stale index left behind, and — for the nine repositories whose structural client interface accepts `"=="` only, including Milestone 25's `notification_recipients` — the introduction of a range filter at all, since that requires widening the operator union, which a source scan asserts against. It does **not** pin a *new* query-issuing method or a *new* filter field on `activity_logs` or `analytics`, the two repositories that are already range-capable: the driver enumerates their calls by hand, so extending either one means extending the driver in the same change, or the new query goes uncaptured and its index can be missed.
 
 ## Testing
 
@@ -537,13 +568,13 @@ That pins automatically: any change to the shape of a query the driver already e
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **1138 tests, all passing** as of Milestone 24.
+Uses the built-in Node test runner via `tsx`. **1232 tests, all passing** as of Milestone 25.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22, 23 and 24)
+### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22, 23, 24 and 25)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
@@ -558,6 +589,7 @@ These suites verify that the real modules fit together, rather than testing each
 | `swagger-sync-flow.integration.test.ts` | Scan (cross-tenant) → `BullMqSwaggerSyncQueue` → worker processor → `RunSwaggerSyncJobUseCase` → `SwaggerSyncUseCase` → real Firestore repository + real `HttpSwaggerFetcher` against a real local Swagger host → Redis tool set, read back through the real Tool Registry repository |
 | `activity-log-triggers.integration.test.ts` | Real integration, report-settings and report use cases → `RecordActivityUseCase` → real Firestore activity-log repository → read back through the real list/get use cases; proves each of the six triggers fires, that nothing sensitive reaches the audit document, and that a failing audit write leaves the business write persisted |
 | `notification-triggers.integration.test.ts` | Real create-integration and generate-tools use cases (the latter over the real Swagger pipeline) → `CreateNotificationUseCase` → real Firestore notification repository → read back through the real list/get/mark/delete use cases; proves both triggers notify the acting user, that a rejected business rule or failed generation writes nothing, that ownership isolates users in both directions, and that a failing notification write leaves the business write persisted |
+| `recipient-resolution-flow.integration.test.ts` | Real observation middleware → `RecordNotificationRecipientUseCase` → real Firestore recipient repository → `ResolveNotificationRecipientsUseCase` → the **untouched** Milestone 7 `CheckPermissionUseCase`/`CachedPermissionRepository`/`FirestorePermissionRepository` → `NotifySystemRecipientsUseCase` → `CreateNotificationUseCase` → read back through the real notification list/get/mark/delete use cases; proves the audience follows the frozen permission matrix and a company's own custom roles, that fan-out produces ordinary user-owned documents, that a promotion joins the audience on the next request, that observation is throttled, that tenants are isolated in both directions, and that a Redis outage stops the directory refreshing without stopping resolution |
 | `hybrid-tool-search.integration.test.ts` | Real `SwaggerToolPipeline` → real Redis tool cache **and** real vector indexing → real Tool Registry → real `SearchToolsUseCase` → real `LangGraphAiWorkflow`; proves generation writes both keys, that OpenAI Tool Selection receives at most 8 candidates from a 60-tool registry, that tools and vectors never cross applications, that regeneration drops vectors for removed operations while surviving tools keep theirs, that an unavailable embedding service still leaves a working chat, and that a pre-Milestone-24 tool set is backfilled without the discovering turn ever waiting for it |
 | `access-control-flow.integration.test.ts` | HTTP → real Access Control controllers and use cases → real Firestore `ai_roles`/`ai_permissions` repositories → real `RedisPermissionCacheInvalidator`, then a protected route behind the real `requirePermission` → `CheckPermissionUseCase` → `CachedPermissionRepository` → the untouched Milestone 7 `FirestorePermissionRepository`; proves a role created and granted through the API is authorized on the *next* request, that revoking, deactivating and remapping take effect immediately, that the predefined roles still resolve from the frozen matrix and cannot be shadowed, and that roles and permissions are isolated between companies in both directions |
 
@@ -567,13 +599,13 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–24 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; and with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–25 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; and with Notification Recipient Resolution (M25) **every deferred `Create Activity Log` and `Create Notification` node in the architecture's flow diagrams is now implemented**, apart from the one that depends on a delivery mechanism that does not exist. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
-- **Notifications for the three user-less triggers** — "Report Generated", "Integration Failed" and "Report Delivery Failed". Blocked on recipient resolution rather than on effort: the scheduler and the Swagger-sync cron have no JWT, and the architecture defines no users collection from which a company's recipients could be looked up. Unblocking this needs a defined mechanism (a users/recipients source, or a company-broadcast notification semantic recorded in the architecture)
-- **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture
+- **WhatsApp report delivery** — the report is generated and scheduled but not delivered; no provider, credentials, API contract or message format is defined by the architecture, and `report_settings` has no destination field. This is also the only thing still blocking the **"Report Delivery Failed"** notification: its recipient became resolvable in Milestone 25, but there is no delivery that can fail
 - **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
 - `MULTI_TOOL` intent — reserved for version 2
-- Activity logging for the scheduled Swagger sync, and the trigger table's optional per-chat-turn rows
+- The activity-log trigger table's optional per-chat-turn rows ("User Sent Message", "AI Generated Response"), which fire on every turn and would double the Firestore writes per message
+- **Notification preferences and `redirectPath`** — who wants which notification, and where clicking one leads. Neither is defined anywhere in the architecture: there is no preferences collection or API, and no frontend route map the backend could populate `redirectPath` from
 - **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely

@@ -10,7 +10,7 @@ import { redis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import { getActivityLogger } from "../activity-logs/index.js";
 import { getToolVectorSearch } from "../ai/tools/vector-search.composition.js";
-import { getNotifier } from "../notifications/index.js";
+import { getNotifier, getSystemNotifier } from "../notifications/index.js";
 import type { ConnectionTester } from "./domain/repository/connection-tester.js";
 import type { IntegrationRepository } from "./domain/repository/integration.repository.js";
 import type { SwaggerFetcher } from "./domain/repository/swagger-fetcher.js";
@@ -119,7 +119,12 @@ const getSwaggerToolPipeline = (): SwaggerToolPipeline =>
   new SwaggerToolPipeline(getSwaggerFetcher(), getToolCacheRepository(), getToolVectorSearch());
 
 export const getSwaggerSyncUseCase = (): SwaggerSyncUseCase =>
-  new SwaggerSyncUseCase(getIntegrationRepository(), getSwaggerToolPipeline());
+  new SwaggerSyncUseCase(
+    getIntegrationRepository(),
+    getSwaggerToolPipeline(),
+    getActivityLogger(),
+    getSystemNotifier()
+  );
 
 export const getScanIntegrationsForSyncUseCase = (): ScanIntegrationsForSyncUseCase =>
   new ScanIntegrationsForSyncUseCase(

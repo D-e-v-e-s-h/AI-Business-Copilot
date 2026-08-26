@@ -1,5 +1,9 @@
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
+import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
+import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
+import { INTEGRATION_NOTIFICATION_PERMISSION } from "../../notifications/domain/constants/system-notification-audience.js";
+import type { SystemNotifier } from "../../notifications/domain/ports/system-notifier.js";
 import { isSyncableIntegrationStatus, type Integration } from "../domain/entities/integration.entity.js";
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
 import type { LoadedSwaggerDocument, SwaggerToolPipeline } from "./swagger-tool-pipeline.js";
@@ -31,13 +35,27 @@ export type SwaggerSyncResult = {
  * Frozen rule 12/13 live here: tools are regenerated only when the hash
  * actually differs, never merely because a sync ran or the server restarted.
  *
- * Activity log and notification steps are deferred (no such module exists),
- * matching how Milestone 9 deferred the same two steps of the manual flow.
+ * Milestone 25 closed the flow's two remaining deferred nodes. Both are on the
+ * *Hash Changed* branch in the Excalidraw ("… → Update lastSyncedAt → Create
+ * Activity Log → Create Notification → End"), and they are deliberately not the
+ * same trigger:
+ *
+ *  - the **activity log** records the regeneration itself, attributed to
+ *    `SYSTEM_ACTOR_USER_ID` because the cron has no JWT — the same actor
+ *    Milestone 20 gave the scheduled report;
+ *  - the **notification** is the trigger table's "Integration Failed" row, so it
+ *    is emitted on the failure path rather than the success path, and only on
+ *    the ACTIVE → FAILED transition (approved decision 9).
+ *
+ * The Hash Same branch stays exactly as drawn — "Update lastSyncedAt → Stop" —
+ * with nothing logged and nothing announced, because nothing changed.
  */
 export class SwaggerSyncUseCase {
   public constructor(
     private readonly integrationRepository: IntegrationRepository,
-    private readonly pipeline: SwaggerToolPipeline
+    private readonly pipeline: SwaggerToolPipeline,
+    private readonly activityLogger?: ActivityLogger,
+    private readonly systemNotifier?: SystemNotifier
   ) {}
 
   public async execute(companyId: string, integrationId: string): Promise<SwaggerSyncResult> {
@@ -86,6 +104,33 @@ export class SwaggerSyncUseCase {
 
     await this.persistSuccess(integration, loaded.swaggerHash);
 
+    // Excalidraw trigger table: "Tools Generated → Create activity log", reached
+    // here through the scheduled sync's own "Create Activity Log" node — the
+    // step Milestone 18 drew and Milestone 21 decision D8 left out of scope.
+    //
+    // Deliberately identical in shape to the one `GenerateToolsUseCase` writes
+    // for the manual action, so the audit trail does not describe the same event
+    // two different ways depending on who triggered it. The only difference is
+    // the actor: the cron has no JWT, so it is the reserved SYSTEM value rather
+    // than an invented or omitted userId (the Milestone 20 precedent).
+    //
+    // The tool *count* is recorded, never the tools themselves: their endpoints
+    // describe the customer's API surface and do not belong in an audit
+    // document.
+    await this.activityLogger?.record({
+      companyId: integration.companyId,
+      userId: SYSTEM_ACTOR_USER_ID,
+      action: "GENERATE",
+      resource: "TOOL",
+      resourceId: integration.integrationId,
+      metadata: {
+        applicationName: integration.applicationName,
+        toolCount,
+        status: "ACTIVE",
+        trigger: "SWAGGER_SYNC"
+      }
+    });
+
     return this.result("REGENERATED", integration, toolCount);
   }
 
@@ -114,6 +159,11 @@ export class SwaggerSyncUseCase {
    * job's bounded retries will attempt the whole sync again anyway.
    */
   private async markFailed(integration: Integration): Promise<void> {
+    // Approved decision 9: the notification is a *transition*, not a state.
+    // Captured before the write, because the write is what makes the transition
+    // no longer observable.
+    const isNewFailure = integration.status !== "FAILED";
+
     try {
       await this.integrationRepository.update({
         ...integration,
@@ -122,6 +172,34 @@ export class SwaggerSyncUseCase {
       });
     } catch {
       // Intentionally swallowed — see above.
+    }
+
+    // Excalidraw trigger table: "Integration Failed → Notify the user that the
+    // integration requires attention → Users with required integration
+    // permission" — the row Milestone 21 decision D3 deferred for want of a
+    // recipient.
+    //
+    // Only the ACTIVE → FAILED edge notifies. FAILED is a syncable status, so
+    // the scheduler re-queues a broken integration on *every* 6-hour cycle and
+    // BullMQ retries each of those jobs; without this guard one unreachable
+    // Swagger URL would notify every admin of the company several times a day
+    // for as long as it stayed broken, which is how a useful alert becomes noise
+    // people mute. A recovery restores ACTIVE (`persistSuccess`), which re-arms
+    // the transition, so the *next* genuine failure is announced again.
+    //
+    // Deliberately emitted even when the FAILED marker above could not be
+    // written: the integration really did fail, and the owner needs to know that
+    // more than the document needs to agree.
+    //
+    // The message carries the application's name only — never the Swagger URL,
+    // the base URL, credentials or the underlying error text.
+    if (isNewFailure) {
+      await this.systemNotifier?.notifySystem({
+        companyId: integration.companyId,
+        permission: INTEGRATION_NOTIFICATION_PERMISSION,
+        type: "FAILURE",
+        message: `Synchronization failed for "${integration.applicationName}". The integration requires attention.`
+      });
     }
   }
 

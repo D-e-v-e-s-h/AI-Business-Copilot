@@ -18,7 +18,28 @@ export class FakeRedis implements ToolRegistryRedisClient {
     return this.store.get(key) ?? null;
   }
 
-  public async set(key: string, value: string): Promise<"OK"> {
+  /**
+   * Milestone 25's recipient-observation throttle claims its window with
+   * `SET key value EX ttl NX`, so this fake understands the conditional form as
+   * well as the plain overwrite the Tool Registry uses. `NX` resolves to `null`
+   * when the key already exists, exactly as ioredis does — that null is what the
+   * throttle reads as "already recorded in this window".
+   *
+   * The TTL is accepted and ignored: no test in this suite depends on wall-clock
+   * expiry, and simulating it would make throttle tests time-dependent. A test
+   * that needs the window to have elapsed clears the key instead.
+   */
+  public async set(
+    key: string,
+    value: string,
+    _mode?: "EX",
+    _ttlSeconds?: number,
+    condition?: "NX"
+  ): Promise<"OK" | null> {
+    if (condition === "NX" && this.store.has(key)) {
+      return null;
+    }
+
     this.store.set(key, value);
 
     return "OK";

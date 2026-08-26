@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import { authenticateJwt } from "../../../shared/middleware/auth.middleware.js";
 import { requirePermission } from "../../../shared/middleware/authorize.middleware.js";
+import { observeNotificationRecipient } from "../../../shared/middleware/observe-recipient.middleware.js";
 import { validateRequest } from "../../../shared/middleware/validation.middleware.js";
 import {
   getAnalyticsController,
@@ -24,6 +25,11 @@ import { listAnalyticsQuerySchema } from "../dto/list-analytics.query.js";
 export const analyticsRoutes = Router();
 
 analyticsRoutes.use(authenticateJwt());
+// Milestone 25 — "Users are recorded when they make an authenticated request"
+// (Architecture_Design.excalidraw, notification_recipients). Registered with
+// .use() straight after authentication so it sees only verified identities, and
+// ahead of the routes because it neither awaits nor can fail them.
+analyticsRoutes.use(observeNotificationRecipient());
 
 analyticsRoutes.get(
   "/",

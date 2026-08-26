@@ -9,6 +9,7 @@ import { getActivityLogger } from "../activity-logs/index.js";
 import { getSaveAnalyticsSnapshotUseCase } from "../analytics/index.js";
 import { getExecuteToolUseCase, getGetToolByIdUseCase } from "../ai/tools/index.js";
 import { getGetIntegrationUseCase } from "../integrations/index.js";
+import { getSystemNotifier } from "../notifications/index.js";
 import { getGetReportSettingsUseCase, getListActiveReportSettingsUseCase } from "../report-settings/index.js";
 import type { ChartRendererPort } from "./domain/ports/chart-renderer.js";
 import type { ReportNarratorPort } from "./domain/ports/report-narrator.js";
@@ -66,7 +67,8 @@ export const getGenerateReportUseCase = (): GenerateReportUseCase =>
     getPdfRenderer(),
     getSaveAnalyticsSnapshotUseCase(),
     getGetIntegrationUseCase(),
-    getActivityLogger()
+    getActivityLogger(),
+    getSystemNotifier()
   );
 
 /**
