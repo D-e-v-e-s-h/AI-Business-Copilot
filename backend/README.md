@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 21 — Notifications**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 23 — Firestore Composite Indexes**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -427,6 +427,9 @@ src/
 ├── shared/            middleware, errors
 ├── app.ts
 └── server.ts
+
+firebase.json           deploy target for the index file below
+firestore.indexes.json  composite indexes the shipped queries require
 ```
 
 ## Getting started
@@ -475,24 +478,48 @@ Generate an encryption key with:
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
+## Deployment — Firestore composite indexes
+
+**Deploy the indexes before serving traffic.** Firestore maintains single-field indexes automatically and can serve an all-equality query by merging them, but a query combining equality filters with a range filter on a *different* field needs a declared composite index — without it Firestore raises `FAILED_PRECONDITION` at request time. Two shipped read paths have exactly that shape:
+
+| Endpoint | Query | Since |
+|---|---|---|
+| `GET /api/analytics/application/:applicationId?from=&to=` | `companyId ==` + `applicationId ==` + `date >=` / `<=` | Milestone 13 |
+| `GET /api/activity-logs?userId=&action=&resource=&from=&to=` | `companyId ==` [+ `userId ==`] [+ `action ==`] [+ `resource ==`] + `createdAt >=` / `<=` | Milestone 20 |
+
+`firestore.indexes.json` declares the **nine** indexes these require: one for `analytics`, and eight for `activity_logs` — the frozen query contract makes all three of its equality filters optional and combinable, and every one of those 2³ combinations can be paired with the date range, so each needs its own index. No index is ordering-driven: every repository sorts and paginates in memory and issues no `orderBy`.
+
+From this `backend` directory:
+
+```bash
+npx firebase-tools deploy --only firestore:indexes --project <your-project-id>
+```
+
+Index builds run in the background; `GET /api/analytics` and the unfiltered `GET /api/activity-logs` work meanwhile, since neither carries a range filter.
+
+The set is not maintained by hand. `test/firestore-indexes.test.ts` drives every Firestore repository through every query-issuing method and every reachable filter combination against a recording client, then asserts that each captured equality-plus-range query is covered by an index in the file — and that no declared index is unused.
+
+That pins automatically: any change to the shape of a query the driver already exercises, a removed or altered index, a stale index left behind, and — for the eight repositories whose structural client interface accepts `"=="` only — the introduction of a range filter at all, since that requires widening the operator union, which a source scan asserts against. It does **not** pin a *new* query-issuing method or a *new* filter field on `activity_logs` or `analytics`, the two repositories that are already range-capable: the driver enumerates their calls by hand, so extending either one means extending the driver in the same change, or the new query goes uncaptured and its index can be missed.
+
 ## Testing
 
 ```bash
 npm test
 ```
 
-Uses the built-in Node test runner via `tsx`. **1019 tests, all passing** as of Milestone 22.
+Uses the built-in Node test runner via `tsx`. **1027 tests, all passing** as of Milestone 23.
 
 No test imports `config/env.ts` or a real OpenAI, Firestore, Redis, LangGraph, or BullMQ client — the scheduler and worker are tested with an injected clock and a fake queue, so no Redis server is needed. Infrastructure classes take their client as a constructor parameter typed against a narrow local structural interface, so fakes can be injected without the real SDK. HTTP adapters are tested against a local `node:http` server rather than a network mock. Chart and PDF rendering are the exception: those tests exercise the real chartjs-node-canvas and PDFKit, asserting on actual PNG bytes and on text decoded from the generated PDF.
 
 `npm run check` type-checks `src/` only (per `tsconfig.json`); the test files are type-checked by `tsx` when the suite runs.
 
-### Integration tests (Milestones 17, 19, 20, 21 and 22)
+### Cross-cutting and integration tests (Milestones 17, 19, 20, 21, 22 and 23)
 
 These suites verify that the real modules fit together, rather than testing each seam with a fake on both sides. They need no emulator, no external service and no credentials.
 
 | Suite | Boundary verified |
 |---|---|
+| `firestore-indexes.test.ts` | Every Firestore repository against a recording client: each captured equality-plus-range query is covered by an index in `firestore.indexes.json`, no declared index is unused, and only the analytics and activity-log repositories can issue a range filter at all |
 | `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `authenticateJwt → requirePermission → validateRequest → controller`, and every route answers the standard 401 envelope unauthenticated |
 | `chat-flow.integration.test.ts` | HTTP → chat use case → integration lookup → LangGraph → Tool Registry → tool execution → customer API → response generation/validation |
 | `chat-persistence.integration.test.ts` | HTTP → chat use case → real Firestore conversation/message repositories → LangGraph → persisted AI reply → read back through the conversation and message REST APIs; multi-turn context, ownership isolation, archive, soft delete and failure handling |
@@ -509,7 +536,7 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–22 are complete. With Access Control implemented, **every API table in the frozen architecture now has a working implementation**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–23 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**, and with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
@@ -519,4 +546,4 @@ Milestones 1–22 are complete. With Access Control implemented, **every API tab
 - Hybrid keyword + vector tool search (search is currently keyword-based; no vector store or embedding model is defined)
 - `MULTI_TOOL` intent — reserved for version 2
 - Activity logging for the scheduled Swagger sync, and the trigger table's optional per-chat-turn rows
-- **Deployment/infrastructure gaps** — production Firestore needs composite indexes for the equality-plus-range queries shipped since Milestone 13 (`FirestoreAnalyticsRepository.listByApplication`) and Milestone 20 (filtered activity-log reads); no `firestore.indexes.json`/`firebase.json` exists yet, and the in-memory test fake enforces no index requirements. The architecture's directory tree also names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts` and `shared/middleware/{logger,rateLimit,tenant}.middleware.ts`, none of which has defined behaviour or has been built
+- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely

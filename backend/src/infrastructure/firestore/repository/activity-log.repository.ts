@@ -48,8 +48,15 @@ export interface ActivityLogFirestoreClient {
  *
  * Sorting (newest first) and pagination are done in memory, following the
  * established `FirestoreAnalyticsRepository` / `FirestoreIntegrationRepository`
- * pattern — the same narrow structural client interface, and no composite index
- * requirement introduced.
+ * pattern — the same narrow structural client interface, and no `orderBy`, so
+ * no ordering-driven index is needed.
+ *
+ * The *filters*, however, do require composite indexes: combining the equality
+ * filters with the `createdAt` range means Firestore raises
+ * `FAILED_PRECONDITION` unless the index exists. Each of the eight reachable
+ * equality combinations is declared in `firestore.indexes.json` and pinned by
+ * `test/firestore-indexes.test.ts` (Milestone 23) — a new filter field here
+ * needs a new index there.
  */
 export class FirestoreActivityLogRepository implements ActivityLogRepository {
   public constructor(private readonly firestoreClient: ActivityLogFirestoreClient) {}

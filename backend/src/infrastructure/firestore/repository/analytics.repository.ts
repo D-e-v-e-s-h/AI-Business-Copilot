@@ -41,6 +41,11 @@ export interface AnalyticsFirestoreClient {
  * Milestone 13. Pagination/sorting/date-range filtering for listByCompany is
  * done in memory, matching FirestoreIntegrationRepository's established pattern
  * for the expected (small) number of documents per company.
+ *
+ * `listByApplication` combines equality filters with a range on `date`, which
+ * Firestore cannot serve without a composite index — it is declared in
+ * `firestore.indexes.json` and pinned by `test/firestore-indexes.test.ts`
+ * (Milestone 23).
  */
 export class FirestoreAnalyticsRepository implements AnalyticsRepository {
   public constructor(private readonly firestoreClient: AnalyticsFirestoreClient) {}
