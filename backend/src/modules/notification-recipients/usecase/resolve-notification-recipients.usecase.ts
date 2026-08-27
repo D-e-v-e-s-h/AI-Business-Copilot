@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../config/logger.js";
 import type { PermissionLookup } from "../domain/ports/permission-lookup.js";
 import type { NotificationRecipientRepository } from "../domain/repository/notification-recipient.repository.js";
 
@@ -64,10 +65,11 @@ export class ResolveNotificationRecipientsUseCase {
       // ordering — the same determinism rule as the M19/M20/M21 tie-breakers.
       return [...userIds].sort();
     } catch (error) {
-      console.error(
-        `Failed to resolve notification recipients (company=${companyId} permission=${permission}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to resolve notification recipients.", {
+        companyId,
+        permission,
+        errorMessage: toErrorMessage(error)
+      });
 
       return [];
     }

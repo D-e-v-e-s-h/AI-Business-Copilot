@@ -9,11 +9,18 @@ import type { NotificationType } from "../entities/notification.entity.js";
  * `companyId` and `userId` are the recipient, and both must be a real
  * authenticated identity carried in from the verified JWT (decision D1). There
  * is deliberately no SYSTEM recipient, no broadcast value and no last-acting-user
- * rule: a notification nobody can read is not a notification, and the
- * architecture defines no users collection from which a company's recipients
- * could be resolved. The trigger table's three user-less rows ("Report
- * Generated", "Integration Failed", "Report Delivery Failed") stay deferred
- * until such a mechanism exists.
+ * rule: a notification nobody can read is not a notification.
+ *
+ * That restriction is why this port serves only the trigger table's
+ * *user-initiated* rows ("Integration Created", "Tools Generated"). The three
+ * user-less rows — "Report Generated", "Integration Failed" and "Report
+ * Delivery Failed" — have no acting JWT, and Milestone 21 left them deferred
+ * because the architecture then defined nowhere to look a company's recipients
+ * up. Milestone 25's `notification_recipients` directory supplied that, and all
+ * three now fire through `SystemNotifier`, which takes a `companyId` and a
+ * required permission instead of a `userId` and fans out one ordinary
+ * notification per resolved recipient — each written through this port. This
+ * shape is unchanged by that: it is still the user-initiated half.
  *
  * Never put credentials, tokens, raw API responses or message content in
  * `message`; it is stored verbatim (bounded by `buildNotificationMessage`) and

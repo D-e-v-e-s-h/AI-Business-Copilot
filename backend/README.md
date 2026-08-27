@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 25 — Notification Recipient Resolution**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 28 — Structured Operational Logging & Request Observability**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -32,7 +32,7 @@ Storage roles are fixed: **Firestore** is the permanent source of truth; **Redis
 ```
 Main Application (authenticates user, issues JWT)
         ↓
-Copilot API  ── JWT auth → RBAC → Zod validation
+Copilot API  ── operational logger → JWT auth → RBAC → Zod validation
         ↓
 LangGraph AI Workflow  (intent analysis → hybrid tool search → tool selection
                         → parameter extraction/validation)
@@ -58,7 +58,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M27)
+## Implemented modules (M1–M28)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -90,6 +90,22 @@ Two separate planes that never mix:
 | **Notification recipient resolution** | 25 | `notification_recipients` — an observed-user directory fed by verified JWTs — plus permission-based resolution and fan-out, which unblocks the report-generated and integration-failed notification triggers and the scheduled Swagger-sync activity log |
 | **WhatsApp report delivery** | 26 | The generated PDF is uploaded to the Meta WhatsApp Cloud API and sent as a template message to `report_settings.deliveryDestination`; bounded retry with backoff, complete failure isolation from report generation, and the “Report Delivery Failed” notification |
 | **Report storage & retention** | 27 | The generated PDF is persisted to Firebase Cloud Storage before delivery, with metadata in a new `reports` collection; two read endpoints list and stream reports back, 90-day retention runs on a bucket lifecycle rule plus a Firestore TTL policy |
+
+### Operational logging (Milestone 28)
+
+`config/logger.ts` + `shared/middleware/logger.middleware.ts` — structured application diagnostics and request correlation, per the Excalidraw's **📘 Operational Logging** block.
+
+- **JSON Lines to stdout/stderr only.** `error`/`warn` to stderr, `info`/`debug` to stdout, one parseable object per line. **Nothing is written to Firestore** — operational logs are diagnostics, not business data.
+- **Operational logs are not `activity_logs`.** `activity_logs` is the business audit trail: stored in Firestore, company-scoped, permission-controlled, exposed through its own APIs. The two never merge.
+- **No logging library.** Chapter 2's frozen stack names none, so the logger is ~40 lines over `console` and adds no dependency. `console.error`/`warn`/`info`/`debug` already map to the required streams, and keeping one console function per level preserves every pre-existing test capture point.
+- **Levels** are `error`, `warn`, `info`, `debug`, gated by the optional `LOG_LEVEL` (default `info`, so `debug` is off unless asked for).
+- **`requestLogger` is the first middleware in `app.ts`** — ahead of `express.json` and every router, which is the whole point: a 401 never reaches a router, a 404 never reaches a route, and a malformed body is rejected before either.
+- **Request correlation.** An inbound `X-Request-Id` is accepted only when it is `[A-Za-z0-9_-]`, 1–128 characters; anything else (absent, empty, oversized, repeated, or containing quotes/newlines) is *replaced* by a generated UUID rather than sanitized. The final id is echoed in the `X-Request-Id` response header on **every** response and is attached to `request.requestId`.
+- **One completion log per request**, at `info`, on `finish`: `method`, mounted route pattern, `status`, `durationMs`, `requestId`, plus `companyId`/`userId` when authenticated (absent, not `null`, when not).
+- **The route is a pattern, never the raw URL** — `/api/reports/:reportId`, not `/api/reports/report:rs-1:2026-08-08?from=…`. When no route matched, a bounded two-segment surface prefix (`/api/integrations`) is logged so a 401 still says which API was probed, degrading to `(unmatched)` if that prefix is oversized or contains anything unusual.
+- **Unexpected 500s now log something.** Before this milestone `error.middleware.ts` ran `console.error("Unexpected application error.")` with the error itself never passed — every unexpected failure recorded that one had happened and nothing about where or why. It now logs `errorName`, `errorMessage` and `errorStack` with the request context, at `error`. **401 and 403 log at `warn`**; 400/404/409 add no line of their own, since the completion log already records them. Every response body is byte-identical to before.
+- **Redaction is enforced by the type system.** `LogContext` admits only `string | number | boolean | undefined`, so a body, a header bag, a credentials object or a raw `Error` cannot be passed at all — logging an error requires taking `name`/`message`/`stack` off it by hand, which is exactly the structured form the architecture permits while banning the raw object. `AppError.fields` is never logged: it echoes client input by construction.
+- **`test/log-safety.test.ts` is the drift pin** — a source scan asserting no `console.*` survives in `src/` outside the two documented places (`config/env.ts`'s pre-boot failure and the logger's own sink), that every message is a string literal with identifiers in the context rather than interpolated into it, that no context names a forbidden field or reads business data off a domain object, and that no raw error is passed. It drives its own rules against crafted violations, so it cannot pass by matching nothing.
 
 ### WhatsApp report delivery (Milestone 26)
 
@@ -559,7 +575,7 @@ Every failure — including ones raised before a route is reached — uses the f
 
 ```
 src/
-├── config/            env validation, JWT config, queue/embedding/WhatsApp config
+├── config/            env validation, JWT config, queue/embedding/WhatsApp/storage config, operational logger
 ├── infrastructure/
 │   ├── api-client/    HTTP clients (connection tester, Swagger fetcher, tool executor)
 │   ├── crypto/        credential encryption
@@ -583,7 +599,7 @@ src/
 │   ├── integrations/
 │   ├── report-settings/
 │   └── reports/       Report generation (internal)
-├── shared/            middleware, errors
+├── shared/            middleware (logger → auth → authorize → validation → error), errors
 ├── app.ts
 └── server.ts
 
@@ -621,6 +637,7 @@ Validated at startup with Zod — the process exits on invalid configuration.
 |---|---|---|
 | `NODE_ENV` | no | `development` (default), `test`, or `production` |
 | `PORT` | no | Server port; defaults to `3000` |
+| `LOG_LEVEL` | no | Operational log level: `error`, `warn`, `info` (default) or `debug`. JSON Lines on stdout/stderr only — never Firestore, and separate from the `activity_logs` audit trail |
 | `FIREBASE_PROJECT_ID` | **yes** | Firebase project for the Admin SDK / Firestore |
 | `FIREBASE_STORAGE_BUCKET` | **yes** | Cloud Storage bucket generated PDF reports are written to. A bucket *name*, not a URL. Required rather than opt-in: `Store Report` gates delivery, so an unconfigured deployment could not produce a report at all |
 | `REDIS_URL` | **yes** | `redis://` or `rediss://` connection URL |

@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
 import { resolveStorageConfig } from "../../config/storage.js";
 import { resolveWhatsAppConfig } from "../../config/whatsapp.js";
 import { OpenAiReportNarrator } from "../../infrastructure/llm/openai-report-narrator.js";
@@ -83,9 +84,9 @@ const getReportDelivery = (): ReportDeliveryPort => {
     const resolution = resolveWhatsAppConfig(env);
 
     if (!resolution.configured && resolution.missing.length > 0) {
-      console.warn(
-        `WhatsApp report delivery is disabled: ${resolution.missing.join(", ")} ${resolution.missing.length === 1 ? "is" : "are"} not set.`
-      );
+      logger.warn("WhatsApp report delivery is disabled; required configuration is not set.", {
+        missing: resolution.missing.join(", ")
+      });
     }
 
     reportDelivery = new WhatsAppCloudReportSender(resolution);

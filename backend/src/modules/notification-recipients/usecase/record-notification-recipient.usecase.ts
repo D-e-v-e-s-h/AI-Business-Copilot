@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../config/logger.js";
 import {
   computeRecipientId,
   type NotificationRecipient
@@ -62,10 +63,11 @@ export class RecordNotificationRecipientUseCase implements NotificationRecipient
 
       await this.recipientRepository.save(recipient);
     } catch (error) {
-      console.error(
-        `Failed to record notification recipient (company=${identity.companyId} user=${identity.userId}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to record notification recipient.", {
+        companyId: identity.companyId,
+        userId: identity.userId,
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 }

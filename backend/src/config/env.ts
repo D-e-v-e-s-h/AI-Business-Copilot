@@ -3,6 +3,7 @@ import "dotenv/config";
 import { z } from "zod";
 
 import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
+import { logLevelSchema } from "./logger.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
 import { firebaseStorageBucketSchema } from "./storage.js";
 import {
@@ -16,6 +17,12 @@ import {
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  // Milestone 28 — operational logging. Optional, defaulting to `info`, so no
+  // deployment has to set it. Declared here so an unrecognised value fails
+  // startup with a named variable; `config/logger.ts` reads `process.env`
+  // directly and defensively, because it must also work before this module has
+  // run and in tests that never load it.
+  LOG_LEVEL: logLevelSchema,
   FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
   // Milestone 27 — report storage. Required, unlike the WhatsApp credentials
@@ -56,6 +63,14 @@ const environmentSchema = z.object({
 const parsedEnvironment = environmentSchema.safeParse(process.env);
 
 if (!parsedEnvironment.success) {
+  // The one deliberate exception to Milestone 28's migration onto the
+  // operational logger. This runs *before* the environment is valid, and
+  // `LOG_LEVEL` is one of the values being validated — a logger configured from
+  // the configuration that just failed is not a logger to depend on here. It is
+  // also the last thing this process does: a startup failure printed
+  // unstructured to stderr, followed immediately by exit.
+  //
+  // The field errors are variable *names* and Zod messages, never values.
   console.error("Invalid environment configuration:", parsedEnvironment.error.flatten().fieldErrors);
   process.exit(1);
 }

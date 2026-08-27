@@ -1,6 +1,7 @@
 import type { Worker } from "bullmq";
 
 import { env } from "../config/env.js";
+import { logger } from "../config/logger.js";
 import {
   createReportSchedulerWorker,
   createReportWorker,
@@ -71,14 +72,14 @@ export const startReportJobs = async (): Promise<void> => {
       // A job that has exhausted its bounded attempts is logged and dropped.
       // The scheduler may re-queue that report later (see the recovery cooldown
       // in report-queue.ts), and the next report date always queues afresh.
-      console.error(`Report job ${job?.id ?? "unknown"} failed:`, error.message);
+      logger.error("Report job failed.", { jobId: job?.id ?? "unknown", errorMessage: error.message });
     });
 
     // BullMQ surfaces infrastructure problems (a dropped Redis connection, a
     // failed lock renewal) as 'error'. Logging them keeps a queue outage
     // visible instead of silent.
     worker.on("error", (error) => {
-      console.error("Report worker error:", error.message);
+      logger.error("Report worker error.", { errorMessage: error.message });
     });
   }
 };

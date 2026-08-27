@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../config/logger.js";
 import type { NotificationRecipientResolver } from "../domain/ports/notification-recipient-resolver.js";
 import type { Notifier } from "../domain/ports/notifier.js";
 import type { SystemNotificationRecord, SystemNotifier } from "../domain/ports/system-notifier.js";
@@ -52,9 +53,10 @@ export class NotifySystemRecipientsUseCase implements SystemNotifier {
         // nobody to tell. Logged rather than silent, because a system event
         // reaching nobody is worth being able to see in an operator's logs —
         // identifiers only, never the message.
-        console.warn(
-          `No notification recipients resolved (company=${entry.companyId} permission=${entry.permission}); notification not created.`
-        );
+        logger.warn("No notification recipients resolved; notification not created.", {
+          companyId: entry.companyId,
+          permission: entry.permission
+        });
 
         return;
       }
@@ -76,17 +78,19 @@ export class NotifySystemRecipientsUseCase implements SystemNotifier {
             message: entry.message
           });
         } catch (error) {
-          console.error(
-            `Failed to notify one system recipient (company=${entry.companyId} user=${userId}):`,
-            error instanceof Error ? error.message : String(error)
-          );
+          logger.error("Failed to notify one system recipient.", {
+            companyId: entry.companyId,
+            userId,
+            errorMessage: toErrorMessage(error)
+          });
         }
       }
     } catch (error) {
-      console.error(
-        `Failed to notify system recipients (company=${entry.companyId} permission=${entry.permission}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to notify system recipients.", {
+        companyId: entry.companyId,
+        permission: entry.permission,
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 }

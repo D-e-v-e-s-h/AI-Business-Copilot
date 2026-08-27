@@ -87,7 +87,14 @@ export class CustomerApi {
   }
 }
 
-export type HttpResponse = { status: number; contentType: string; body: string; json: any };
+export type HttpResponse = {
+  status: number;
+  contentType: string;
+  body: string;
+  json: any;
+  /** Lower-cased response header names, for the Milestone 28 X-Request-Id echo. */
+  headers: Record<string, string>;
+};
 
 /**
  * Issues a real request against an Express app mounted on a real server, so the
@@ -130,11 +137,17 @@ export const request = async (
       json = undefined;
     }
 
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value;
+    });
+
     return {
       status: response.status,
       contentType: response.headers.get("content-type") ?? "",
       body,
-      json
+      json,
+      headers
     };
   } finally {
     server.close();

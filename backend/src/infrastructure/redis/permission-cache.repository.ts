@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../config/logger.js";
 import type { PermissionCacheInvalidator } from "../../modules/ai-permissions/domain/ports/permission-cache-invalidator.js";
 import type { PermissionRepository } from "../../modules/ai-permissions/domain/repository/permission.repository.js";
 
@@ -53,7 +54,7 @@ export class CachedPermissionRepository implements PermissionRepository {
 
       return cached ? (JSON.parse(cached) as string[]) : undefined;
     } catch (error) {
-      console.error("Redis permission cache read failed:", error);
+      logger.error("Redis permission cache read failed.", { errorMessage: toErrorMessage(error) });
       return undefined;
     }
   }
@@ -62,7 +63,7 @@ export class CachedPermissionRepository implements PermissionRepository {
     try {
       await this.cacheClient.set(key, JSON.stringify(permissions), "EX", this.ttlSeconds);
     } catch (error) {
-      console.error("Redis permission cache write failed:", error);
+      logger.error("Redis permission cache write failed.", { errorMessage: toErrorMessage(error) });
     }
   }
 }
@@ -92,7 +93,10 @@ export class RedisPermissionCacheInvalidator implements PermissionCacheInvalidat
     try {
       await this.cacheClient.del(key);
     } catch (error) {
-      console.error(`Redis permission cache invalidation failed for ${key}:`, error);
+      logger.error("Redis permission cache invalidation failed.", {
+        cacheKey: key,
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 }

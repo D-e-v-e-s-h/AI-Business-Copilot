@@ -11,10 +11,22 @@ import { reportSettingsRoutes } from "./modules/report-settings/routes/report-se
 import { AppError } from "./shared/errors/app-error.js";
 import { ERROR_CODES } from "./shared/errors/error-codes.js";
 import { errorMiddleware } from "./shared/middleware/error.middleware.js";
+import { requestLogger } from "./shared/middleware/logger.middleware.js";
 
 export const app = express();
 
 app.disable("x-powered-by");
+
+// Architecture_Design.excalidraw MIDDLEWARE ORDER:
+//   Request → Operational Logger → JWT Authentication Middleware → …
+//
+// First, and deliberately ahead of `express.json` as well as of every router.
+// A body-parser rejection never reaches a route, an unauthenticated request
+// never reaches a controller and an unknown path matches nothing at all — so a
+// logger mounted any later would miss the three failures most worth seeing, and
+// those responses would carry no `X-Request-Id` for a caller to quote.
+app.use(requestLogger());
+
 app.use(express.json({ limit: "1mb" }));
 
 app.use("/api/integrations", integrationRoutes);

@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../../config/logger.js";
 import type { Tool } from "../domain/entities/tool.entity.js";
 import type { ToolEmbedder } from "../domain/ports/tool-embedder.js";
 import type { ToolVectorRanking, ToolVectorSearchPort } from "../domain/ports/tool-vector-search.js";
@@ -153,9 +154,10 @@ export class ToolVectorSearch implements ToolVectorSearchPort {
   }
 
   private log(action: string, applicationId: string, error: unknown): void {
-    console.error(
-      `Tool vector search failed to ${action} for application "${applicationId}":`,
-      error instanceof Error ? error.message : String(error)
-    );
+    logger.error("Tool vector search failed.", {
+      action,
+      applicationId,
+      errorMessage: toErrorMessage(error)
+    });
   }
 }

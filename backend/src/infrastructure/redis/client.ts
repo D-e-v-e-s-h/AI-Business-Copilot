@@ -1,6 +1,7 @@
 import { Redis } from "ioredis";
 
 import { env } from "../../config/env.js";
+import { logger, toErrorMessage } from "../../config/logger.js";
 
 export const redis = new Redis(env.REDIS_URL, {
   enableReadyCheck: true,
@@ -10,5 +11,5 @@ export const redis = new Redis(env.REDIS_URL, {
 });
 
 redis.on("error", (error: Error) => {
-  console.error("Redis client error:", error);
+  logger.error("Redis client error.", { errorMessage: toErrorMessage(error) });
 });

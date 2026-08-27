@@ -1,5 +1,6 @@
 import type { RequestHandler } from "express";
 
+import { logger, toErrorMessage } from "../../config/logger.js";
 import type { NotificationRecipientObserver } from "../../modules/notification-recipients/domain/ports/notification-recipient-observer.js";
 
 export type ObserveNotificationRecipientOptions = {
@@ -60,10 +61,11 @@ export const observeNotificationRecipient = (options: ObserveNotificationRecipie
 
           await observer.observe({ companyId: user.companyId, userId: user.userId, role: user.role });
         } catch (error) {
-          console.error(
-            `Failed to observe notification recipient (company=${user.companyId} user=${user.userId}):`,
-            error instanceof Error ? error.message : String(error)
-          );
+          logger.error("Failed to observe notification recipient.", {
+            companyId: user.companyId,
+            userId: user.userId,
+            errorMessage: toErrorMessage(error)
+          });
         }
       })();
     });

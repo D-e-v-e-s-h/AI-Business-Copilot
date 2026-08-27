@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../config/logger.js";
 import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
 import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-logger.js";
 import type { Analytics } from "../../analytics/domain/entities/analytics.entity.js";
@@ -379,10 +380,10 @@ export class GenerateReportUseCase {
     try {
       await this.systemNotifier?.notifySystem(record);
     } catch (error) {
-      console.error(
-        `Failed to notify report delivery failure (company=${record.companyId}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to notify report delivery failure.", {
+        companyId: record.companyId,
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 

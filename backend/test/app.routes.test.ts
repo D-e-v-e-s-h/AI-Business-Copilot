@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { app } from "../src/app.js";
+import { createLogger, resetLogger } from "../src/config/logger.js";
 import { accessControlRoutes } from "../src/modules/ai-roles/routes/access-control.routes.js";
 import { activityLogRoutes } from "../src/modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
@@ -24,6 +25,19 @@ import { request } from "./helpers/http.js";
  * unauthenticated request proves the route is mounted and ordered correctly and
  * still stops long before a controller reaches a composition root.
  */
+
+/**
+ * These tests drive the real `app.ts`, which resolves the real application
+ * logger — so every probe below would otherwise print a JSON line to the test
+ * runner's own stdout. The logging itself is asserted by
+ * `logger.middleware.test.ts` and `error.middleware.test.ts`; what this suite
+ * asserts about it is structural (the ordering test) and header-level.
+ */
+resetLogger(createLogger("debug", { sink: () => undefined }));
+
+test.after(() => {
+  resetLogger();
+});
 
 /** The frozen REST surface: Architecture_Design.excalidraw's API tables. */
 const EXPECTED_ROUTES = {
@@ -342,4 +356,61 @@ test("responses do not advertise the server implementation", async () => {
 
   assert.equal(response.status, 401);
   assert.equal(response.body.includes("Express"), false);
+});
+
+/* ------------------------------------------- Milestone 28: operational logging */
+
+test("the operational logger is the very first middleware on the real app", () => {
+  // Architecture_Design.excalidraw MIDDLEWARE ORDER:
+  //   Request → Operational Logger → JWT Authentication Middleware → …
+  //
+  // Asserted against the real `app.ts` rather than a rebuilt chain, because the
+  // position is the whole guarantee: registered even one line later — after
+  // express.json — a malformed body would be answered with no requestId and no
+  // completion log, and nobody would notice.
+  const [first] = layersOf(app.router ?? (app as unknown as { _router: unknown })._router);
+
+  assert.equal(first?.route, undefined, "the first layer must be middleware, not a route");
+  assert.equal(
+    (first?.handle as { name?: string } | undefined)?.name,
+    "requestLoggerMiddleware",
+    "requestLogger() must be registered before express.json and before every router"
+  );
+});
+
+test("every response carries an X-Request-Id, whatever its status", async () => {
+  const probes: Array<[string, string, number]> = [
+    ["GET", "/api/analytics", 401],
+    ["GET", "/api/does-not-exist", 404],
+    ["GET", "/api/integrations/int-1/not-a-real-action", 401]
+  ];
+
+  const seen = new Set<string>();
+
+  for (const [method, path, expectedStatus] of probes) {
+    const response = await request(app, path, { method });
+
+    assert.equal(response.status, expectedStatus);
+
+    const requestId = response.headers["x-request-id"];
+    assert.match(
+      requestId ?? "",
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      `${method} ${path} should carry a generated requestId`
+    );
+    seen.add(requestId!);
+  }
+
+  assert.equal(seen.size, probes.length, "each request must get its own id");
+});
+
+test("a client-supplied X-Request-Id is echoed only when it is valid and bounded", async () => {
+  const accepted = await request(app, "/api/analytics", { headers: { "X-Request-Id": "trace_abc-123" } });
+  assert.equal(accepted.headers["x-request-id"], "trace_abc-123");
+
+  const rejected = await request(app, "/api/analytics", { headers: { "X-Request-Id": "not valid" } });
+  assert.notEqual(rejected.headers["x-request-id"], "not valid");
+
+  const tooLong = await request(app, "/api/analytics", { headers: { "X-Request-Id": "a".repeat(129) } });
+  assert.notEqual(tooLong.headers["x-request-id"], "a".repeat(129));
 });

@@ -1,6 +1,7 @@
 import type { Worker } from "bullmq";
 
 import { env } from "../config/env.js";
+import { logger } from "../config/logger.js";
 import {
   closeSwaggerSyncQueues,
   createSwaggerSyncSchedulerWorker,
@@ -68,14 +69,14 @@ export const startSwaggerSyncJobs = async (): Promise<void> => {
       // A job that has exhausted its bounded attempts is logged and dropped.
       // The integration has already been marked FAILED by the sync use case,
       // and the next 6-hour cycle queues it again under a fresh window id.
-      console.error(`Swagger sync job ${job?.id ?? "unknown"} failed:`, error.message);
+      logger.error("Swagger sync job failed.", { jobId: job?.id ?? "unknown", errorMessage: error.message });
     });
 
     // BullMQ surfaces infrastructure problems (a dropped Redis connection, a
     // failed lock renewal) as 'error'. Logging them keeps a queue outage
     // visible instead of silent.
     worker.on("error", (error) => {
-      console.error("Swagger sync worker error:", error.message);
+      logger.error("Swagger sync worker error.", { errorMessage: error.message });
     });
   }
 };

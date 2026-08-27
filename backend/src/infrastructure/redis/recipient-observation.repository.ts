@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../config/logger.js";
 import type { RecipientObservationThrottle } from "../../modules/notification-recipients/domain/ports/recipient-observation-throttle.js";
 
 /**
@@ -53,10 +54,10 @@ export class RedisRecipientObservationThrottle implements RecipientObservationTh
     try {
       return (await this.redisClient.set(key, "1", "EX", this.ttlSeconds, "NX")) !== null;
     } catch (error) {
-      console.error(
-        `Redis recipient observation throttle failed for ${key}:`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Redis recipient observation throttle failed.", {
+        throttleKey: key,
+        errorMessage: toErrorMessage(error)
+      });
 
       return false;
     }

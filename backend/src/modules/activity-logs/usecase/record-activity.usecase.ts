@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { logger, toErrorMessage } from "../../../config/logger.js";
+
 import type { ActivityLog } from "../domain/entities/activity-log.entity.js";
 import type { ActivityLogger, ActivityLogRecord } from "../domain/ports/activity-logger.js";
 import type { ActivityLogRepository } from "../domain/repository/activity-log.repository.js";
@@ -42,10 +44,13 @@ export class RecordActivityUseCase implements ActivityLogger {
     } catch (error) {
       // Identifiers and a message only: never the metadata, which — although
       // sanitized — is still customer context that does not belong in logs.
-      console.error(
-        `Failed to record activity log (company=${entry.companyId} action=${entry.action} resource=${entry.resource} resourceId=${entry.resourceId}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to record activity log.", {
+        companyId: entry.companyId,
+        action: entry.action,
+        resource: entry.resource,
+        resourceId: entry.resourceId,
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 }

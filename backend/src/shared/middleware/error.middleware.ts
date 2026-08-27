@@ -1,7 +1,9 @@
-import type { ErrorRequestHandler } from "express";
+import type { ErrorRequestHandler, Request } from "express";
 
+import { logger } from "../../config/logger.js";
 import { AppError } from "../errors/app-error.js";
 import { ERROR_CODES } from "../errors/error-codes.js";
+import { routePatternOf } from "./logger.middleware.js";
 
 /**
  * body-parser (used by express.json) rejects an unusable request body by
@@ -44,7 +46,33 @@ const asRequestBodyError = (error: unknown): AppError | null => {
   return new AppError("Validation failed", 400, ERROR_CODES.VALIDATION_ERROR, { body: type });
 };
 
-export const errorMiddleware: ErrorRequestHandler = (error, _request, response, next) => {
+/**
+ * The identifiers every error line carries, so a log entry resolves to the
+ * request that produced it and to the `X-Request-Id` the client was handed.
+ *
+ * Never the body, the query string, a header or `AppError.fields` — `fields`
+ * echoes client input by construction, which is exactly what the Excalidraw's
+ * "Never log" list excludes.
+ */
+const requestContext = (request: Request, status: number) => ({
+  requestId: request.requestId,
+  method: request.method,
+  route: routePatternOf(request),
+  status
+});
+
+/**
+ * Statuses that are a *decision this backend made about the caller* rather than
+ * an ordinary rejection, and are therefore worth a line of their own.
+ *
+ * 401 and 403 only (the frozen rule). A run of them is how credential probing
+ * and a misconfigured role look from the outside, and neither is visible in the
+ * completion log alone. 400/404/409 are the API working as designed and are
+ * left to that one line.
+ */
+const WARN_STATUSES: ReadonlySet<number> = new Set([401, 403]);
+
+export const errorMiddleware: ErrorRequestHandler = (error, request, response, next) => {
   if (response.headersSent) {
     next(error);
     return;
@@ -61,6 +89,13 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
       errorDetails.fields = normalizedError.fields;
     }
 
+    if (WARN_STATUSES.has(normalizedError.statusCode)) {
+      logger.warn("Request rejected.", {
+        ...requestContext(request, normalizedError.statusCode),
+        code: normalizedError.code
+      });
+    }
+
     response.status(normalizedError.statusCode).json({
       success: false,
       message: normalizedError.message,
@@ -69,7 +104,20 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
     return;
   }
 
-  console.error("Unexpected application error.");
+  // Milestone 28. Before this, the line was the bare string below with the
+  // error itself never passed — so every unexpected 500 the backend produced
+  // recorded that one had happened and nothing whatsoever about where or why.
+  //
+  // The error is decomposed into `name`, `message` and `stack` rather than
+  // handed over whole: the Excalidraw bans logging raw error objects and
+  // permits exactly this structured form for unexpected 500s. `LogContext`
+  // enforces it — an `Error` is not assignable to it.
+  logger.error("Unexpected application error.", {
+    ...requestContext(request, 500),
+    errorName: normalizedError instanceof Error ? normalizedError.name : typeof normalizedError,
+    errorMessage: normalizedError instanceof Error ? normalizedError.message : String(normalizedError),
+    errorStack: normalizedError instanceof Error ? normalizedError.stack : undefined
+  });
 
   response.status(500).json({
     success: false,

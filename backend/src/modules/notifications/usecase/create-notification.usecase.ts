@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { logger, toErrorMessage } from "../../../config/logger.js";
+
 import type { Notification } from "../domain/entities/notification.entity.js";
 import type { Notifier, NotificationRecord } from "../domain/ports/notifier.js";
 import type { NotificationRepository } from "../domain/repository/notification.repository.js";
@@ -45,10 +47,12 @@ export class CreateNotificationUseCase implements Notifier {
 
       await this.notificationRepository.save(notification);
     } catch (error) {
-      console.error(
-        `Failed to create notification (company=${entry.companyId} user=${entry.userId} type=${entry.type ?? "SUCCESS"}):`,
-        error instanceof Error ? error.message : String(error)
-      );
+      logger.error("Failed to create notification.", {
+        companyId: entry.companyId,
+        userId: entry.userId,
+        type: entry.type ?? "SUCCESS",
+        errorMessage: toErrorMessage(error)
+      });
     }
   }
 }
