@@ -19,6 +19,8 @@ import type {
 import type { ReportDocument } from "../src/modules/reports/domain/ports/report-pdf-renderer.js";
 import { GenerateReportUseCase } from "../src/modules/reports/usecase/generate-report.usecase.js";
 import { AppError } from "../src/shared/errors/app-error.js";
+import { createReportStore, InMemoryReportStorage } from "./helpers/report-storage.js";
+import { FakeFirestore } from "./helpers/firestore.js";
 
 const fullSettings = (overrides: Partial<ReportSettings> = {}): ReportSettings => ({
   reportSettingId: "rs-1",
@@ -76,6 +78,12 @@ type Harness = {
    * deliver, which is how every pre-M26 test drives this use case.
    */
   reportDelivery?: ReportDeliveryPort;
+  /**
+   * Milestone 27. Unlike the three above there is no "a caller that does not
+   * store" mode — storage is a required step — so the harness always builds
+   * one, and a test only passes its own when it wants to observe or break it.
+   */
+  store?: ReturnType<typeof createReportStore>;
 };
 
 const buildUseCase = (harness: Harness) => {
@@ -91,6 +99,8 @@ const buildUseCase = (harness: Harness) => {
   const owned = harness.toolsByApplication ?? {
     "app-1": ["tool-sales", "tool-category", "tool-top", "tool-stock"]
   };
+
+  const store = harness.store ?? createReportStore();
 
   const useCase = new GenerateReportUseCase(
     {
@@ -156,6 +166,7 @@ const buildUseCase = (harness: Harness) => {
         return Buffer.from("%PDF-fake");
       }
     },
+    store.storeReport,
     {
       execute: async (input) => {
         calls.snapshots.push(input);
@@ -179,7 +190,7 @@ const buildUseCase = (harness: Harness) => {
     harness.reportDelivery
   );
 
-  return { useCase, calls };
+  return { useCase, calls, store };
 };
 
 /** Collects what the Report Generated trigger hands to the fan-out. */
@@ -676,6 +687,7 @@ test("falls back to the applicationId in the PDF header when the application loo
         return Buffer.from("%PDF");
       }
     },
+    createReportStore().storeReport,
     {
       execute: async (input) =>
         ({
@@ -804,6 +816,7 @@ test("falls back to the applicationId in the notification when the application l
       generateRecommendations: async () => []
     },
     { render: async () => Buffer.from("%PDF-fake") },
+    createReportStore().storeReport,
     {
       execute: async (input) =>
         ({
@@ -967,6 +980,7 @@ const buildUseCaseWithLogger = (
     { render: async () => Buffer.from("chart") },
     { generateBusinessSummary: async () => "Summary.", generateRecommendations: async () => [] },
     { render: async () => Buffer.from("%PDF-fake") },
+    createReportStore().storeReport,
     {
       execute: async (input) =>
         ({

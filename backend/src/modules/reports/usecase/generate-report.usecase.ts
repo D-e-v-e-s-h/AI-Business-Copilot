@@ -19,6 +19,7 @@ import type {
   TopProduct
 } from "../domain/entities/report.entity.js";
 import { REPORT_SECTION_TITLES } from "../domain/entities/report.entity.js";
+import type { StoredReport } from "../domain/entities/stored-report.entity.js";
 import type { AnalyticsSnapshotWriterPort } from "../domain/ports/analytics-snapshot-writer.js";
 import type { ApplicationNameLookupPort } from "../domain/ports/application-lookup.js";
 import type { ChartRendererPort } from "../domain/ports/chart-renderer.js";
@@ -26,6 +27,7 @@ import type { ReportDeliveryPort, ReportDeliveryResult } from "../domain/ports/r
 import type { ReportNarrativeInput, ReportNarratorPort } from "../domain/ports/report-narrator.js";
 import type { ReportPdfRendererPort } from "../domain/ports/report-pdf-renderer.js";
 import type { ReportSettingsLookupPort } from "../domain/ports/report-settings-lookup.js";
+import type { ReportStoreWriterPort } from "../domain/ports/report-store-writer.js";
 import type { ToolExecutionPort, ToolLookupPort } from "../domain/ports/tool-execution.js";
 import { describeUndeliverableSettings } from "../domain/services/report-delivery-policy.service.js";
 import { isValidReportDate } from "../domain/services/report-date.service.js";
@@ -56,6 +58,8 @@ export type GenerateReportResult =
       businessSummary: string;
       recommendations: string[];
       analytics: Analytics;
+      /** Milestone 27 — the `reports` metadata document written by `Store Report`. */
+      report: StoredReport;
       /**
        * What became of the "Send WhatsApp Report" step. Always present on a
        * generated report — including as a `SKIPPED` result for a caller that
@@ -77,11 +81,12 @@ const NARRATIVE_FALLBACK = "A business summary could not be generated for this r
 /**
  * Architecture_Design.excalidraw "Report Generation Flow", complete. Scheduling
  * arrived in Milestone 16, the activity log step in Milestone 20, the
- * notification step in Milestone 25 and WhatsApp delivery in Milestone 26:
+ * notification step in Milestone 25, WhatsApp delivery in Milestone 26 and
+ * report storage in Milestone 27:
  *
  *   Report Settings → sectionToolMapping → Tool Registry → M14 Tool Execution
  *     → Raw API response → sectionFieldMapping normalization
- *     → Charts / AI narratives → PDFKit → Send WhatsApp Report
+ *     → Charts / AI narratives → PDFKit → Store Report → Send WhatsApp Report
  *     → Store Analytics → Create Activity Log → Create Notification
  *
  * Invoked internally (no REST route): neither the Excalidraw REPORT SETTINGS
@@ -102,6 +107,13 @@ export class GenerateReportUseCase {
     private readonly chartRenderer: ChartRendererPort,
     private readonly narrator: ReportNarratorPort,
     private readonly pdfRenderer: ReportPdfRendererPort,
+    /**
+     * Milestone 27. Required, unlike the three optional ports below: the
+     * Excalidraw states "Store Report is a required step", and delivery is
+     * gated behind it, so a caller that wired no storage could not produce a
+     * report at all. There is no "a caller that does not store" mode.
+     */
+    private readonly storeReport: ReportStoreWriterPort,
     private readonly analyticsWriter: AnalyticsSnapshotWriterPort,
     private readonly applicationNameLookup: ApplicationNameLookupPort,
     private readonly activityLogger?: ActivityLogger,
@@ -182,12 +194,34 @@ export class GenerateReportUseCase {
       categoryWiseSalesChart
     });
 
-    // Excalidraw Report Generation Flow: "Generate PDF (PDFKit) → Send WhatsApp
-    // Report → Store Analytics". The step sits exactly where the diagram puts
-    // it, but it is explicitly *not* a gate on what follows: the three steps
-    // after it record that a report was produced, which remains true whether or
-    // not it reached a phone. A failed send must never cost the company its
-    // analytics snapshot, its audit entry or its "report generated" notice.
+    // Excalidraw Report Generation Flow: "Generate PDF (PDFKit) → Store Report
+    // → Send WhatsApp Report". Milestone 27.
+    //
+    // Deliberately *not* guarded, and deliberately ahead of delivery. "Store
+    // Report is a required step. If report storage fails, the report-generation
+    // job fails and BullMQ retries the job. WhatsApp delivery does not begin
+    // until the report is successfully stored." So a rejection here escapes
+    // this method, fails the worker's job, and is retried by the existing
+    // bounded `attempts: 3` policy — no new queue, job type or notification.
+    //
+    // Putting storage first also makes that retry safe in a way the reverse
+    // order would not: because delivery cannot start until the bytes are
+    // stored, a storage failure can never leave a report already sent to a
+    // phone and then send it a second time on the retry.
+    const storedReport = await this.storeReport.execute({
+      companyId: input.companyId,
+      applicationId: input.applicationId,
+      reportSettingId: settings.reportSettingId,
+      reportDate: date,
+      pdf
+    });
+
+    // Excalidraw Report Generation Flow: "Send WhatsApp Report → Store
+    // Analytics". The step sits exactly where the diagram puts it, but it is
+    // explicitly *not* a gate on what follows: the three steps after it record
+    // that a report was produced, which remains true whether or not it reached
+    // a phone. A failed send must never cost the company its analytics
+    // snapshot, its audit entry or its "report generated" notice.
     const delivery = await this.deliverReport(settings, input, date, applicationName, pdf);
 
     const analytics = await this.analyticsWriter.execute({
@@ -213,10 +247,18 @@ export class GenerateReportUseCase {
       userId: SYSTEM_ACTOR_USER_ID,
       action: "GENERATE",
       resource: "REPORT",
-      resourceId: analytics.analyticsId,
+      // Milestone 27: the entry says `resource: "REPORT"`, so its `resourceId`
+      // is now the report's own id rather than the analytics snapshot's. Until
+      // Collection 10 existed there was no report to point at; now there is,
+      // and the audit entry resolves straight to `GET /api/reports/:reportId`.
+      // `analyticsId` moves into metadata, so nothing that was recorded before
+      // is lost. Neither the action nor the resource vocabulary changes —
+      // "GENERATE" and "REPORT" were both already in the M20 vocabulary.
+      resourceId: storedReport.reportId,
       metadata: {
         applicationId: input.applicationId,
         reportDate: date,
+        analyticsId: analytics.analyticsId,
         availableSections: (Object.keys(sections) as ReportSectionKey[]).filter(
           (section) => sections[section].status === "AVAILABLE"
         )
@@ -263,7 +305,17 @@ export class GenerateReportUseCase {
       });
     }
 
-    return { status: "GENERATED", date, pdf, sections, businessSummary, recommendations, analytics, delivery };
+    return {
+      status: "GENERATED",
+      date,
+      pdf,
+      sections,
+      businessSummary,
+      recommendations,
+      analytics,
+      report: storedReport,
+      delivery
+    };
   }
 
   /**

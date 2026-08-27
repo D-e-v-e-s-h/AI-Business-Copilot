@@ -58,7 +58,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M26)
+## Implemented modules (M1–M27)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -89,6 +89,7 @@ Two separate planes that never mix:
 | **Hybrid tool search** | 24 | Keyword token-overlap fused with OpenAI vector similarity, capped at 8 candidates; embeddings indexed on tool generation/sync, lazily backfilled, and degrading to keyword-only on any failure |
 | **Notification recipient resolution** | 25 | `notification_recipients` — an observed-user directory fed by verified JWTs — plus permission-based resolution and fan-out, which unblocks the report-generated and integration-failed notification triggers and the scheduled Swagger-sync activity log |
 | **WhatsApp report delivery** | 26 | The generated PDF is uploaded to the Meta WhatsApp Cloud API and sent as a template message to `report_settings.deliveryDestination`; bounded retry with backoff, complete failure isolation from report generation, and the “Report Delivery Failed” notification |
+| **Report storage & retention** | 27 | The generated PDF is persisted to Firebase Cloud Storage before delivery, with metadata in a new `reports` collection; two read endpoints list and stream reports back, 90-day retention runs on a bucket lifecycle rule plus a Firestore TTL policy |
 
 ### WhatsApp report delivery (Milestone 26)
 
@@ -137,6 +138,40 @@ template message to `report_settings.deliveryDestination`.
   architecture's activity-log trigger table has no delivery row.
 - **No REST endpoint and no new permission**: delivery is driven by the
   Milestone 16 scheduler, exactly like report generation itself.
+
+### Report storage & retention (Milestone 27)
+
+```
+Generate PDF (PDFKit)
+  → Store Report            ← Cloud Storage object, then Firestore metadata
+  → Send WhatsApp Report
+  → Store Analytics → Create Activity Log → Create Notification
+```
+
+`Store Report` sits between the PDF and delivery, and is a **required** step. It writes the object first and the metadata second, so a half-finished write self-heals: a retry re-uploads to the same deterministic path and re-attempts the document, where the reverse order would publish a report pointing at bytes that do not exist.
+
+Unlike WhatsApp delivery — which never throws, because a report that already exists must not be lost for want of a message — a storage failure **propagates**. It fails the report-generation job, and the existing bounded BullMQ retry (`attempts: 3`, then the queue's own recovery pass) handles it. No new queue, job type, permission or notification trigger was added. WhatsApp is never called unless the bytes are stored, which also means a storage-failure retry can never double-send a report.
+
+Both identities are pure functions of `reportSettingId` + `reportDate`, so N attempts converge on exactly one object and one document:
+
+| | Value |
+|---|---|
+| `reportId` | `report:<reportSettingId>:<reportDate>` |
+| `storagePath` | `reports/<companyId>/<reportSettingId>/<reportDate>.pdf` |
+| `fileName` | `business-report-<reportDate>.pdf` |
+
+`reportId` is **not** the BullMQ job id (`report-<reportSettingId>-<reportDate>`), which is deliberately colon-free because BullMQ rejects colon-bearing custom ids outside a legacy compatibility branch. Firestore document ids have no such restriction. The two look alike and are never interchangeable.
+
+On an idempotent retry the existing `createdAt` is preserved, and because `expiresAt` is derived from it, re-storing a report does not restart its 90 days.
+
+**Retention** has two halves, both configured rather than coded — nothing in this codebase deletes a report:
+
+- Cloud Storage **lifecycle rules** delete the PDF objects at 90 days (bucket-level configuration, applied out of band).
+- A Firestore **TTL policy** on `reports.expiresAt` deletes the metadata. This is why `expiresAt` is a Firestore `Timestamp` while every other timestamp in the system is an ISO-8601 string: a TTL policy silently ignores a field that is not a Timestamp. It is declared in `firestore.indexes.json` under `fieldOverrides` and ships with the index deploy.
+
+Because a TTL deletion is asynchronous and can lag the expiry by up to a day, both read endpoints exclude expired reports themselves. The `reports` repository issues **equality filters only** (`companyId`, plus `applicationId` when supplied); the date range, the expiry exclusion, `reportDate` descending ordering and pagination are all applied in memory by a pure domain service — so the collection needs **no composite index**, which `test/firestore-indexes.test.ts` asserts in both directions.
+
+The Report Generated activity log now records `resourceId: <reportId>` rather than the analytics snapshot id — the entry declares `resource: "REPORT"`, and there is finally a report to point at. `analyticsId` moved into the entry's metadata, so nothing previously captured was lost, and neither vocabulary changed.
 
 ### Notification recipient resolution (Milestone 25)
 
@@ -444,6 +479,19 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 
 The frozen permission matrix defines no `report-settings:create`, so `POST` reuses the single mutation permission that exists rather than inventing one.
 
+**Reports** — `/api/reports`
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/?page=&limit=&applicationId=&from=&to=` | `report-settings:view` |
+| GET | `/:reportId` | `report-settings:view` |
+
+Ordered by `reportDate` descending; expired reports are excluded. Reports are produced by the scheduled pipeline and removed by retention, so there is no create, update or delete endpoint.
+
+`GET /:reportId` returns the PDF as a binary `application/pdf` response and is the **one deliberate exception** to the standard `{success, message, data}` envelope; its error responses still use the envelope. Company ownership is verified against the token before any bytes are read, and a report belonging to another tenant answers 404 rather than 403 — a 403 would confirm the id exists.
+
+No new permission was introduced: `report-settings:view` is the same permission the Milestone 26 delivery-failure notification is addressed to, so whoever is told a report exists is exactly who can fetch it.
+
 `deliveryDestination` is required on `POST` whenever `deliveryChannel` is `WHATSAPP`, and must be a single E.164 phone number. `PATCH` validates its format on the body and its presence against the *merged* document, so a partial update can never leave a WHATSAPP setting with nowhere to deliver.
 
 **Activity Logs** — `/api/activity-logs`
@@ -574,6 +622,7 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `NODE_ENV` | no | `development` (default), `test`, or `production` |
 | `PORT` | no | Server port; defaults to `3000` |
 | `FIREBASE_PROJECT_ID` | **yes** | Firebase project for the Admin SDK / Firestore |
+| `FIREBASE_STORAGE_BUCKET` | **yes** | Cloud Storage bucket generated PDF reports are written to. A bucket *name*, not a URL. Required rather than opt-in: `Store Report` gates delivery, so an unconfigured deployment could not produce a report at all |
 | `REDIS_URL` | **yes** | `redis://` or `rediss://` connection URL |
 | `OPENAI_API_KEY` | **yes** | Used by the LangGraph workflow. Never commit a real key |
 | `OPENAI_MODEL` | no | Chat completion model; defaults to `gpt-4o-mini` |
@@ -596,7 +645,11 @@ Generate an encryption key with:
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
-## Deployment — Firestore composite indexes
+## Deployment
+
+Two things must be configured per environment before serving traffic: the **Firestore indexes and TTL policy**, and the **Cloud Storage lifecycle rule**. Only the first is deployed from this repository.
+
+### Firestore composite indexes and the report TTL policy
 
 **Deploy the indexes before serving traffic.** Firestore maintains single-field indexes automatically and can serve an all-equality query by merging them, but a query combining equality filters with a range filter on a *different* field needs a declared composite index — without it Firestore raises `FAILED_PRECONDITION` at request time. Two shipped read paths have exactly that shape:
 
@@ -615,9 +668,45 @@ npx firebase-tools deploy --only firestore:indexes --project <your-project-id>
 
 Index builds run in the background; `GET /api/analytics` and the unfiltered `GET /api/activity-logs` work meanwhile, since neither carries a range filter.
 
+The same file and the same command also deploy Milestone 27's **TTL policy** on `reports.expiresAt` (a `fieldOverrides` entry, not an index). Until it is deployed, expired report metadata is never deleted — the read endpoints still hide it, so this is a storage-cost issue rather than a correctness one.
+
 The set is not maintained by hand. `test/firestore-indexes.test.ts` drives every Firestore repository through every query-issuing method and every reachable filter combination against a recording client, then asserts that each captured equality-plus-range query is covered by an index in the file — and that no declared index is unused.
 
 That pins automatically: any change to the shape of a query the driver already exercises, a removed or altered index, a stale index left behind, and — for the nine repositories whose structural client interface accepts `"=="` only, including Milestone 25's `notification_recipients` — the introduction of a range filter at all, since that requires widening the operator union, which a source scan asserts against. It does **not** pin a *new* query-issuing method or a *new* filter field on `activity_logs` or `analytics`, the two repositories that are already range-capable: the driver enumerates their calls by hand, so extending either one means extending the driver in the same change, or the new query goes uncaptured and its index can be missed.
+
+That TTL policy covers the Firestore *metadata* only. The PDF objects themselves are deleted by a Cloud Storage lifecycle rule, which is bucket configuration and is **not** deployed by the command above.
+
+### Cloud Storage lifecycle rule — report retention
+
+**Required for Milestone 27.** `FIREBASE_STORAGE_BUCKET` must point at a bucket that has a **bucket-level lifecycle rule deleting report PDFs after 90 days**. Nothing in this codebase ever deletes a stored object — there is no cleanup job and no delete call anywhere in `infrastructure/storage/` — so without this rule every generated PDF is kept forever, at cost, long after its metadata has been removed by the Firestore TTL policy and its download endpoint has started answering 404.
+
+This is bucket configuration applied out of band, in the same class as Milestone 26's pre-approved Meta message template. From a shell authenticated against the project:
+
+```bash
+cat > lifecycle.json <<'JSON'
+{
+  "rule": [
+    {
+      "action": { "type": "Delete" },
+      "condition": { "age": 90, "matchesPrefix": ["reports/"] }
+    }
+  ]
+}
+JSON
+
+gcloud storage buckets update gs://<your-bucket> --lifecycle-file=lifecycle.json
+```
+
+`matchesPrefix` scopes the rule to the `reports/` prefix that `storagePath` always uses, so a bucket shared with other application data is unaffected. Verify it with:
+
+```bash
+gcloud storage buckets describe gs://<your-bucket> --format="value(lifecycle)"
+```
+
+Two notes on the 90 days:
+
+- The two halves of retention are measured differently. `condition.age` counts from the *object's* creation, and an idempotent retry rewrites the object — so a retried report's bytes can outlive its metadata by however long elapsed between the attempts, since `reports.expiresAt` is derived from the preserved `createdAt` and does not reset. The divergence is minutes, and it errs toward keeping bytes slightly longer than the record, never the reverse.
+- Lifecycle deletion is asynchronous and Google documents it as taking up to 24 hours. That is expected, and harmless: `GET /api/reports/:reportId` already answers 404 for an expired report before it reads storage at all, and `download()` treats a missing object as a 404 rather than an error.
 
 ## Testing
 
@@ -657,14 +746,14 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–26 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; and with WhatsApp Report Delivery (M26) **every node of the frozen Report Generation Flow is implemented, and every row of the notification trigger table now fires**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–27 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; with WhatsApp Report Delivery (M26) **every row of the notification trigger table now fires**; and with Report Storage & Retention (M27) **every node of the frozen Report Generation Flow is implemented** and a generated report survives its own delivery. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
-- **Report storage / `infrastructure/storage/`** — the generated PDF is delivered (M26) and then discarded; it is never persisted, so there is no way to re-read yesterday's report. The architecture names the directory but defines no retention period, bucket, access rule or download endpoint. Milestone 26 deliberately sends the document as an uploaded attachment rather than as a public URL, so nothing currently depends on this
 - **Per-company WhatsApp credentials** — delivery uses one platform-level WhatsApp Business Account for every tenant. The architecture defines no per-company provider configuration, no collection to hold it and no API to manage it
 - **WebSocket / streaming chat** — the architecture defines only the technology choice and two directory names; no connection, authentication, event schema or reconnect contract exists, and token streaming would conflict with the frozen post-hoc Response Validation retry rule
 - `MULTI_TOOL` intent — reserved for version 2
 - The activity-log trigger table's optional per-chat-turn rows ("User Sent Message", "AI Generated Response"), which fire on every turn and would double the Firestore writes per message
 - **Notification preferences and `redirectPath`** — who wants which notification, and where clicking one leads. Neither is defined anywhere in the architecture: there is no preferences collection or API, and no frontend route map the backend could populate `redirectPath` from
-- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment--firestore-composite-indexes)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts`, `shared/middleware/{logger,rateLimit,tenant}.middleware.ts` and `infrastructure/storage/`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely
+- **Re-sending or regenerating a stored report** — a report can now be re-read, but there is no endpoint that re-delivers one or forces a regeneration; the architecture defines neither, and both carry idempotency questions of their own
+- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Milestone 27 adds a required `FIREBASE_STORAGE_BUCKET`, a Firestore TTL policy that ships with the index deploy, and a **90-day Cloud Storage lifecycle rule** that has to be configured on the bucket out of band. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts` and `shared/middleware/{logger,rateLimit,tenant}.middleware.ts`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely

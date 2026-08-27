@@ -22,8 +22,11 @@ import { GetReportSettingsUseCase } from "../../src/modules/report-settings/usec
 import { ListActiveReportSettingsUseCase } from "../../src/modules/report-settings/usecase/list-active-report-settings.usecase.js";
 import type { ReportSettings } from "../../src/modules/report-settings/domain/entities/report-settings.entity.js";
 import { GenerateReportUseCase } from "../../src/modules/reports/usecase/generate-report.usecase.js";
+import { DownloadReportUseCase } from "../../src/modules/reports/usecase/download-report.usecase.js";
+import { ListReportsUseCase } from "../../src/modules/reports/usecase/list-reports.usecase.js";
 import { anIntegration, aTool, reportSettings, testEncryptionKey } from "./fixtures.js";
 import { FakeFirestore } from "./firestore.js";
+import { createReportStore } from "./report-storage.js";
 import { CustomerApi, type ReceivedRequest } from "./http.js";
 import { FakeRedis } from "./redis.js";
 
@@ -169,6 +172,10 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
   }
 
   const analyticsRepository = new FirestoreAnalyticsRepository(firestore);
+  // Milestone 27. Shares the one FakeFirestore instance, so the report metadata
+  // the pipeline writes is the same store the Reports read APIs are looking at
+  // — exactly as production shares one Firestore.
+  const reportStore = createReportStore({ firestore });
   const getIntegration = new GetIntegrationUseCase(integrationRepository);
   const getReportSettings = new GetReportSettingsUseCase(reportSettingsRepository);
   const narrator = createNarrator();
@@ -180,6 +187,7 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
     new ChartJsChartRenderer(),
     narrator,
     new PdfKitReportRenderer(),
+    reportStore.storeReport,
     new SaveAnalyticsSnapshotUseCase(analyticsRepository),
     getIntegration,
     harness.activityLogger,
@@ -195,6 +203,11 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
     customerApi,
     firestore,
     narrator,
+    reportStore,
+    reports: {
+      list: new ListReportsUseCase(reportStore.repository),
+      download: new DownloadReportUseCase(reportStore.repository, reportStore.storage)
+    },
     analytics: {
       get: new GetAnalyticsUseCase(analyticsRepository),
       list: new ListAnalyticsUseCase(analyticsRepository),

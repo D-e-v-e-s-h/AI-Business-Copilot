@@ -14,6 +14,7 @@ import { FirestoreMessageRepository } from "../src/infrastructure/firestore/repo
 import { FirestoreNotificationRecipientRepository } from "../src/infrastructure/firestore/repository/notification-recipient.repository.js";
 import { FirestoreNotificationRepository } from "../src/infrastructure/firestore/repository/notification.repository.js";
 import { FirestorePermissionRepository } from "../src/infrastructure/firestore/repository/permission.repository.js";
+import { FirestoreReportRepository } from "../src/infrastructure/firestore/repository/report.repository.js";
 import { FirestoreReportSettingsRepository } from "../src/infrastructure/firestore/repository/report-settings.repository.js";
 import type { ActivityAction, ActivityResource } from "../src/modules/activity-logs/domain/entities/activity-log.entity.js";
 
@@ -221,6 +222,24 @@ const captureRepositoryQueries = async (): Promise<RecordedQuery[]> => {
   await reportSettings.findByApplication(company, "app_001");
   await reportSettings.listEnabledAcrossCompanies();
 
+  // Milestone 27. The frozen `?page=&limit=&applicationId=&from=&to=` contract
+  // reaches Firestore as equality filters only — `from`/`to`, the expiry
+  // exclusion, the reportDate ordering and pagination are all applied in
+  // memory. Both reachable query shapes are driven anyway, because "needs no
+  // index" is a claim this file verifies rather than one it takes on trust.
+  const reports = new FirestoreReportRepository(firestore);
+
+  for (const applicationId of [undefined, "app_001"]) {
+    for (const range of [
+      {},
+      { from: "2026-08-01" },
+      { to: "2026-08-10" },
+      { from: "2026-08-01", to: "2026-08-10" }
+    ]) {
+      await reports.listByCompany(company, { ...page, applicationId, ...range, now: new Date("2026-08-27T00:00:00Z") });
+    }
+  }
+
   const aiRoles = new FirestoreAiRoleRepository(firestore);
   await aiRoles.findByRoleName(company, "Operations Lead");
   await aiRoles.findActiveByMappedMainRole(company, "Manager");
@@ -346,6 +365,47 @@ test("only the analytics and activity-log collections need composite indexes", a
   ]);
 });
 
+test("the reports collection is served without any composite index", async () => {
+  // Milestone 27's approved decision, asserted from the observed queries rather
+  // than from the intent: every `reports` query is all-equality, so Firestore
+  // serves it by merging single-field indexes. If a later change pushes the
+  // date range or the expiry filter into Firestore, this fails first.
+  const reportQueries = (await captureRepositoryQueries()).filter((query) => query.collection === "reports");
+
+  assert.ok(reportQueries.length >= 8, `expected the reports repository to issue at least 8 queries, captured ${reportQueries.length}`);
+  assert.ok(
+    reportQueries.every((query) => query.range === null),
+    "a reports query issued a range filter — the approved decision is equality-only, in-memory filtering"
+  );
+  assert.equal(indexFile.indexes.filter((index) => index.collectionGroup === "reports").length, 0);
+});
+
+test("the reports collection declares a Firestore TTL policy on expiresAt", () => {
+  // Milestone 27. "Firestore report metadata uses expiresAt for TTL cleanup."
+  // A TTL policy is a field override, not a composite index, so it adds nothing
+  // to `indexes` — but it does have to be deployed, and `firebase.json` ships
+  // this same file, so it belongs here where a drift would be caught.
+  const overrides = indexFile.fieldOverrides as Array<{
+    collectionGroup: string;
+    fieldPath: string;
+    ttl?: boolean;
+    indexes?: unknown[];
+  }>;
+
+  const ttl = overrides.filter((override) => override.ttl === true);
+
+  assert.equal(ttl.length, 1, "exactly one TTL policy is expected");
+  assert.equal(ttl[0]?.collectionGroup, "reports");
+  assert.equal(ttl[0]?.fieldPath, "expiresAt");
+  // A TTL policy only deletes documents whose field is a Firestore Timestamp,
+  // which is why `StoredReport.expiresAt` is a Date and not an ISO string.
+  //
+  // Single-field indexes are exempted deliberately: nothing queries `expiresAt`
+  // (expiry is excluded in memory), so indexing it would cost a write on every
+  // report for a lookup that never happens.
+  assert.deepEqual(ttl[0]?.indexes, []);
+});
+
 test("the declared index set is exactly the nine the frozen query contracts require", () => {
   // analytics: companyId + applicationId + a date range (1).
   // activity_logs: companyId plus each subset of the three optional equality
@@ -366,6 +426,9 @@ test("a document-id read is not a query and needs no index", async () => {
   // reads the document by its deterministic id, which is precisely why the
   // directory's per-user lookup costs no index.
   await new FirestoreNotificationRecipientRepository(firestore).findByUser(company, "usr_001");
+  // Milestone 27: the same family — `reportId` *is* the lookup key, which is
+  // why a per-report fetch costs no index either.
+  await new FirestoreReportRepository(firestore).findById(company, "report:rs_001:2026-08-27");
 
   // This is why the `findById` family is absent from the coverage driver above,
   // and why no index in the file mentions a document id.

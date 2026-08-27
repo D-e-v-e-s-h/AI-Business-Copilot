@@ -261,7 +261,15 @@ test("Report Generated is attributed to SYSTEM and records which sections were p
     // Scheduler-driven: there is no user, so attribution is the reserved value
     // rather than an invented or blank userId.
     assert.equal(log?.userId, "SYSTEM");
-    assert.equal(log?.resourceId, result.status === "GENERATED" ? result.analytics.analyticsId : "");
+    // Milestone 27: the entry declares `resource: "REPORT"`, so its resourceId
+    // is the report's own id — deterministic, and directly resolvable through
+    // GET /api/reports/:reportId. Before Collection 10 existed there was no
+    // report to point at and the analytics snapshot stood in for one; that id
+    // is still recorded, in metadata, so nothing that used to be captured is
+    // lost. The action and resource vocabularies are unchanged.
+    assert.equal(log?.resourceId, result.status === "GENERATED" ? result.report.reportId : "");
+    assert.equal(log?.resourceId, "report:rs-1:2026-08-08");
+    assert.equal(log?.metadata.analyticsId, result.status === "GENERATED" ? result.analytics.analyticsId : "");
     assert.equal(log?.metadata.reportDate, "2026-08-08");
     assert.equal(log?.metadata.applicationId, "app-1");
     assert.deepEqual(log?.metadata.availableSections, [

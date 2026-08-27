@@ -6,6 +6,7 @@ import { analyticsRoutes } from "./modules/analytics/routes/analytics.routes.js"
 import { chatRoutes } from "./modules/chat/routes/chat.routes.js";
 import { integrationRoutes } from "./modules/integrations/routes/integration.routes.js";
 import { notificationRoutes } from "./modules/notifications/routes/notification.routes.js";
+import { reportRoutes } from "./modules/reports/routes/report.routes.js";
 import { reportSettingsRoutes } from "./modules/report-settings/routes/report-settings.routes.js";
 import { AppError } from "./shared/errors/app-error.js";
 import { ERROR_CODES } from "./shared/errors/error-codes.js";
@@ -20,6 +21,7 @@ app.use("/api/integrations", integrationRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/report-settings", reportSettingsRoutes);
+app.use("/api/reports", reportRoutes);
 app.use("/api/activity-logs", activityLogRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/access-control", accessControlRoutes);

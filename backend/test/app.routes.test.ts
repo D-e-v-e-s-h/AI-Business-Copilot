@@ -8,6 +8,7 @@ import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.route
 import { chatRoutes } from "../src/modules/chat/routes/chat.routes.js";
 import { integrationRoutes } from "../src/modules/integrations/routes/integration.routes.js";
 import { notificationRoutes } from "../src/modules/notifications/routes/notification.routes.js";
+import { reportRoutes } from "../src/modules/reports/routes/report.routes.js";
 import { reportSettingsRoutes } from "../src/modules/report-settings/routes/report-settings.routes.js";
 import { request } from "./helpers/http.js";
 
@@ -63,6 +64,13 @@ const EXPECTED_ROUTES = {
   "/api/report-settings": {
     router: reportSettingsRoutes,
     routes: ["post /", "get /:applicationId", "patch /:reportSettingId"]
+  },
+  // Milestone 27. Exactly the two rows of the frozen REPORTS APIS table.
+  // Reports are produced by the scheduled pipeline and removed by retention, so
+  // there is deliberately no POST/PATCH/DELETE here for this assertion to find.
+  "/api/reports": {
+    router: reportRoutes,
+    routes: ["get /", "get /:reportId"]
   },
   // Milestone 20. Two read-only rows, exactly as the frozen ACTIVITY LOGS APIs
   // table defines them — activity logs are written by business operations
@@ -172,6 +180,8 @@ const PROBE_PATHS: Array<[string, string]> = [
   ["POST", "/api/report-settings"],
   ["GET", "/api/report-settings/app-1"],
   ["PATCH", "/api/report-settings/rs-1"],
+  ["GET", "/api/reports"],
+  ["GET", "/api/reports/report:rs-1:2026-08-08"],
   ["GET", "/api/activity-logs"],
   ["GET", "/api/activity-logs/log-1"],
   ["GET", "/api/notifications"],

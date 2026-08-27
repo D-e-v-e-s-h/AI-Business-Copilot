@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
+import { firebaseStorageBucketSchema } from "./storage.js";
 import {
   whatsAppAccessTokenSchema,
   whatsAppApiBaseUrlSchema,
@@ -17,6 +18,11 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
+  // Milestone 27 — report storage. Required, unlike the WhatsApp credentials
+  // below: "Store Report is a required step and cannot proceed without a
+  // configured storage bucket", and delivery is gated behind storage, so a
+  // deployment without a bucket could not produce a report at all.
+  FIREBASE_STORAGE_BUCKET: firebaseStorageBucketSchema,
   MAIN_APP_JWT_SECRET: z.string().trim().min(1).optional(),
   INTEGRATION_CREDENTIALS_ENCRYPTION_KEY: z
     .string()
