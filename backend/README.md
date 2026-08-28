@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 28 — Structured Operational Logging & Request Observability**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 29 — Rate Limiting & Abuse Protection**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -32,7 +32,8 @@ Storage roles are fixed: **Firestore** is the permanent source of truth; **Redis
 ```
 Main Application (authenticates user, issues JWT)
         ↓
-Copilot API  ── operational logger → JWT auth → RBAC → Zod validation
+Copilot API  ── operational logger → pre-auth rate limit → JWT auth
+             ── post-auth rate limit → RBAC → Zod validation
         ↓
 LangGraph AI Workflow  (intent analysis → hybrid tool search → tool selection
                         → parameter extraction/validation)
@@ -58,7 +59,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M28)
+## Implemented modules (M1–M29)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -90,6 +91,8 @@ Two separate planes that never mix:
 | **Notification recipient resolution** | 25 | `notification_recipients` — an observed-user directory fed by verified JWTs — plus permission-based resolution and fan-out, which unblocks the report-generated and integration-failed notification triggers and the scheduled Swagger-sync activity log |
 | **WhatsApp report delivery** | 26 | The generated PDF is uploaded to the Meta WhatsApp Cloud API and sent as a template message to `report_settings.deliveryDestination`; bounded retry with backoff, complete failure isolation from report generation, and the “Report Delivery Failed” notification |
 | **Report storage & retention** | 27 | The generated PDF is persisted to Firebase Cloud Storage before delivery, with metadata in a new `reports` collection; two read endpoints list and stream reports back, 90-day retention runs on a bucket lifecycle rule plus a Firestore TTL policy |
+| **Structured operational logging** | 28 | `config/logger.ts` + `logger.middleware.ts`: JSON Lines diagnostics, one completion log per request, an `X-Request-Id` correlation id on every response |
+| **Rate limiting & abuse protection** | 29 | Two layers of fixed-window Redis counters — pre-auth by IP, post-auth by user and company, with stricter per-user limits on the three expensive endpoints; 429 `RATE_LIMITED`, fail-open on Redis failure |
 
 ### Operational logging (Milestone 28)
 
@@ -106,6 +109,30 @@ Two separate planes that never mix:
 - **Unexpected 500s now log something.** Before this milestone `error.middleware.ts` ran `console.error("Unexpected application error.")` with the error itself never passed — every unexpected failure recorded that one had happened and nothing about where or why. It now logs `errorName`, `errorMessage` and `errorStack` with the request context, at `error`. **401 and 403 log at `warn`**; 400/404/409 add no line of their own, since the completion log already records them. Every response body is byte-identical to before.
 - **Redaction is enforced by the type system.** `LogContext` admits only `string | number | boolean | undefined`, so a body, a header bag, a credentials object or a raw `Error` cannot be passed at all — logging an error requires taking `name`/`message`/`stack` off it by hand, which is exactly the structured form the architecture permits while banning the raw object. `AppError.fields` is never logged: it echoes client input by construction.
 - **`test/log-safety.test.ts` is the drift pin** — a source scan asserting no `console.*` survives in `src/` outside the two documented places (`config/env.ts`'s pre-boot failure and the logger's own sink), that every message is a string literal with identifiers in the context rather than interpolated into it, that no context names a forbidden field or reads business data off a domain object, and that no raw error is passed. It drives its own rules against crafted violations, so it cannot pass by matching nothing.
+
+### Rate limiting (Milestone 29)
+
+`config/rate-limit.ts` + `shared/middleware/rateLimit.middleware.ts` + `infrastructure/redis/rate-limit.repository.ts`, per the Excalidraw's **📘 Rate Limiting** block.
+
+- **Two layers, at the two positions the frozen MIDDLEWARE ORDER names.** `preAuthRateLimit()` in `app.ts` runs after the operational logger and **before `express.json`**, so a flood of malformed bodies, unknown paths or unauthenticated probes is shed before a body is parsed — and still receives an `X-Request-Id` and a completion log. `postAuthRateLimit()` runs on all eight routers immediately after `authenticateJwt()`, ahead of `observeNotificationRecipient()` and `requirePermission(...)`, so a shed request never reaches a Firestore or Redis permission lookup.
+- **Three identities.** Pre-auth counts against Express's own `request.ip`; authenticated requests count against `companyId:userId` and against a `companyId` tenant ceiling. `companyId` leads every identity, so a `userId` reused across tenants can never spend another tenant's budget.
+- **Six limits per fixed 60-second window**, all constants rather than configuration — the Excalidraw states them as architecture:
+
+| Scope | Limit | Counted against |
+|---|---|---|
+| IP (pre-auth) | 100 / min | `request.ip` |
+| User | 60 / min | `companyId:userId` |
+| Company | 300 / min | `companyId` |
+| `POST /api/chat/applications/:applicationId/messages` | 20 / min | `companyId:userId` |
+| `POST /api/integrations/:integrationId/generate-tools` | 5 / min | `companyId:userId` |
+| `POST /api/integrations/:integrationId/test-connection` | 10 / min | `companyId:userId` |
+
+- **Endpoint limits are additional, never replacements.** All applicable rules are counted in parallel rather than short-circuited, so a request rejected by its endpoint limit still spends the user and company budget it consumed reaching that point — a caller pinned at one limit cannot hammer the others for free. Twenty chat turns leave forty of that user's sixty general requests.
+- **Fixed windows, with the window start carried in the Redis key** (`ratelimit:<scope>:<identity>:<windowStart>`). A new minute is a new key, the old one falls away on its own TTL, and the reset is computable from the clock without asking Redis. A fixed window may permit a boundary burst across two adjacent windows; that is accepted and documented rather than prevented. `EXPIRE` is re-armed on **every** hit, not only the first — a single failed first-hit `EXPIRE` would otherwise leave a key with no TTL and rate limit that identity forever.
+- **Redis failure fails open.** An outage must not become a total API outage — the same reasoning as the Milestone 7 permission cache, and deliberately the opposite of Milestone 25's fail-closed observation throttle. The failure is logged at `warn` through the operational logger with the scopes and `errorMessage` only, **never a client IP**, and no `RateLimit-*` headers are set, since a fabricated count would be worse than none.
+- **BullMQ workers are exempt by construction**, not by a flag: they never traverse Express, so neither middleware exists on their path. `test/rate-limit-routes.test.ts` pins that, alongside the three endpoint patterns against the real mounted routes — the post-auth limiter matches on path, because it runs before Express selects a route, which is exactly what lets it shed load early.
+- **The 429 never says which scope was exceeded**, which would report the behaviour of other users of the tenant. It uses the frozen Chapter 9 envelope; `error.middleware.ts` is untouched.
+- **`TRUST_PROXY` is the only added variable**, and there is deliberately no `X-Forwarded-For` parsing anywhere in this codebase. See [Environment variables](#environment-variables).
 
 ### WhatsApp report delivery (Milestone 26)
 
@@ -566,16 +593,18 @@ Every failure — including ones raised before a route is reached — uses the f
 | Missing AI permission | 403 | `FORBIDDEN` |
 | Unknown resource, or an unmatched route | 404 | `NOT_FOUND` |
 | Duplicate resource/state conflict | 409 | `CONFLICT` |
+| Rate limit exceeded | 429 | `RATE_LIMITED` |
 | Anything unexpected | 500 | `INTERNAL_SERVER_ERROR` |
 
 - Request bodies are parsed before routing, so a malformed or oversized body is rejected as a client error rather than surfacing as a server fault. `entity.too.large` is reported as 400 rather than 413, because 413 is not in the frozen status set.
+- **429 / `RATE_LIMITED` is the one status added since Chapter 9 was frozen** (Milestone 29, decision D1), recorded in `Architecture_Design.excalidraw` before implementation. A 429 carries `Retry-After` plus `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`; the three `RateLimit-*` headers accompany **every** rate-limited response, not only rejections, so a client can pace itself before being blocked. They describe the most constraining rule the request was counted against. `Retry-After` appears on a 429 only, and is never `0`.
 - An unmatched route returns the JSON envelope, never Express's built-in HTML error page. An unmatched path *beneath* a mounted router returns 401 instead, because each router authenticates across its whole mount point — an unauthenticated caller cannot probe which sub-paths exist.
 
 ## Project structure
 
 ```
 src/
-├── config/            env validation, JWT config, queue/embedding/WhatsApp/storage config, operational logger
+├── config/            env validation, JWT config, queue/embedding/WhatsApp/storage config, operational logger, rate-limit policy
 ├── infrastructure/
 │   ├── api-client/    HTTP clients (connection tester, Swagger fetcher, tool executor)
 │   ├── crypto/        credential encryption
@@ -599,7 +628,7 @@ src/
 │   ├── integrations/
 │   ├── report-settings/
 │   └── reports/       Report generation (internal)
-├── shared/            middleware (logger → auth → authorize → validation → error), errors
+├── shared/            middleware (logger → rate limit → auth → rate limit → authorize → validation → error), errors
 ├── app.ts
 └── server.ts
 
@@ -647,6 +676,7 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | `OPENAI_EMBEDDING_DIMENSIONS` | no | Embedding vector length; integer 1–3072, defaults to `256` |
 | `REPORT_WORKER_CONCURRENCY` | no | Scheduled reports processed at once per worker; integer 1–20, defaults to `1` |
 | `SWAGGER_SYNC_WORKER_CONCURRENCY` | no | Scheduled Swagger syncs processed at once per worker; integer 1–20, defaults to `1` |
+| `TRUST_PROXY` | no | Express `trust proxy` setting: `true`, `false`, a hop count, or a comma-separated list of trusted addresses/subnets. Unset means Express's own default (`false`). **A deployment behind a proxy or load balancer must set this**, or every request arriving through it shares one pre-auth rate-limit bucket. The rate limits themselves are constants and are not configurable |
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | Local service-account JSON path. In production use Application Default Credentials instead |
 | `MAIN_APP_JWT_SECRET` | conditional | Required for JWT authentication |
 | `INTEGRATION_CREDENTIALS_ENCRYPTION_KEY` | conditional | Base64 32-byte AES-256-GCM key; required by the integrations module |
@@ -744,7 +774,11 @@ These suites verify that the real modules fit together, rather than testing each
 | Suite | Boundary verified |
 |---|---|
 | `firestore-indexes.test.ts` | Every Firestore repository against a recording client: each captured equality-plus-range query is covered by an index in `firestore.indexes.json`, no declared index is unused, and only the analytics and activity-log repositories can issue a range filter at all |
-| `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `authenticateJwt → requirePermission → validateRequest → controller`, and every route answers the standard 401 envelope unauthenticated |
+| `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `requirePermission → validateRequest → controller` beneath a router-level `authenticateJwt → postAuthRateLimit → observeNotificationRecipient`, the operational logger and pre-auth rate limiter are the first two middleware ahead of `express.json`, and every route answers the standard 401 envelope unauthenticated |
+| `rate-limit.policy.test.ts` | The pure policy: the six frozen limits, the three identities, endpoint rules added on top of the general ones, near-miss paths that must not match, fixed-window key and reset arithmetic, and `TRUST_PROXY` parsing |
+| `rate-limit.repository.test.ts` | The Redis fixed-window counter: counting within a window, a new key per window, `INCR` before `EXPIRE`, the TTL re-armed on every hit, and failures propagating rather than being swallowed |
+| `rateLimit.middleware.test.ts` | Both layers over a real HTTP server through the real `errorMiddleware`: the 101st IP request, the 61st user request, the 301st company request across six users none of whom exceed their own limit, endpoint limits proven additive, the 429 envelope/headers/`X-Request-Id`, window rollover on an injected clock, fail-open, cross-tenant isolation, and that a shed request never reaches a permission lookup |
+| `rate-limit-routes.test.ts` | The M29 drift pins: each endpoint rule still points at a real mounted route and its pattern matches a concrete URL, no job or queue module imports the middleware (the BullMQ exemption), and every authenticated router mounts the post-auth limiter |
 | `chat-flow.integration.test.ts` | HTTP → chat use case → integration lookup → LangGraph → Tool Registry → tool execution → customer API → response generation/validation |
 | `chat-persistence.integration.test.ts` | HTTP → chat use case → real Firestore conversation/message repositories → LangGraph → persisted AI reply → read back through the conversation and message REST APIs; multi-turn context, ownership isolation, archive, soft delete and failure handling |
 | `report-flow.integration.test.ts` | Report settings → tool mapping → tool execution → normalization → real charts → real PDF → analytics snapshot → **read back through the M13 read use cases** |
@@ -763,7 +797,7 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–27 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; with WhatsApp Report Delivery (M26) **every row of the notification trigger table now fires**; and with Report Storage & Retention (M27) **every node of the frozen Report Generation Flow is implemented** and a generated report survives its own delivery. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–29 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; with WhatsApp Report Delivery (M26) **every row of the notification trigger table now fires**; with Report Storage & Retention (M27) **every node of the frozen Report Generation Flow is implemented** and a generated report survives its own delivery; with Structured Operational Logging (M28) every unexpected failure is diagnosable through a correlation id the client is handed on every response; and with Rate Limiting & Abuse Protection (M29) **no single caller, tenant or unauthenticated source can drive the Copilot's OpenAI spend or a customer's own API without bound**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
@@ -773,4 +807,4 @@ Milestones 1–27 are complete. With Access Control (M22) implemented, **every A
 - The activity-log trigger table's optional per-chat-turn rows ("User Sent Message", "AI Generated Response"), which fire on every turn and would double the Firestore writes per message
 - **Notification preferences and `redirectPath`** — who wants which notification, and where clicking one leads. Neither is defined anywhere in the architecture: there is no preferences collection or API, and no frontend route map the backend could populate `redirectPath` from
 - **Re-sending or regenerating a stored report** — a report can now be re-read, but there is no endpoint that re-delivers one or forces a regeneration; the architecture defines neither, and both carry idempotency questions of their own
-- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Milestone 27 adds a required `FIREBASE_STORAGE_BUCKET`, a Firestore TTL policy that ships with the index deploy, and a **90-day Cloud Storage lifecycle rule** that has to be configured on the bucket out of band. Remaining: the architecture's directory tree names `config/logger.ts`, `config/swagger.ts`, `config/constants.ts` and `shared/middleware/{logger,rateLimit,tenant}.middleware.ts`, none of which has defined behaviour or has been built. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely
+- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Milestone 27 adds a required `FIREBASE_STORAGE_BUCKET`, a Firestore TTL policy that ships with the index deploy, and a **90-day Cloud Storage lifecycle rule** that has to be configured on the bucket out of band. Milestone 29 adds `TRUST_PROXY`, optional but **required in any environment behind a proxy or load balancer**: the pre-auth layer counts against Express's own `request.ip`, and left unset behind a proxy every request arriving through it shares one bucket. Remaining: the architecture's directory tree names `config/swagger.ts`, `config/constants.ts` and `shared/middleware/tenant.middleware.ts`, none of which has defined behaviour or has been built — `config/logger.ts` and `logger.middleware.ts` were built in Milestone 28, and `rateLimit.middleware.ts` in Milestone 29. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely
