@@ -4,7 +4,7 @@ A generic AI layer that plugs into a customer's existing business application. T
 
 The Copilot **does not replace the customer's authentication**. The main application authenticates the user and issues the token; the Copilot verifies it and enforces its own AI permission layer on top.
 
-Implemented through **Milestone 29 — Rate Limiting & Abuse Protection**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
+Implemented through **Milestone 30 — Firestore Query Pushdown & Pagination Scalability**. See `PROJECT_CONTEXT.md` (chapters 1–9 are frozen) and `Architecture_Design.excalidraw` in the repository root for the authoritative design; the Excalidraw file takes priority where the two disagree.
 
 ## Architecture
 
@@ -59,7 +59,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M29)
+## Implemented modules (M1–M30)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -93,6 +93,7 @@ Two separate planes that never mix:
 | **Report storage & retention** | 27 | The generated PDF is persisted to Firebase Cloud Storage before delivery, with metadata in a new `reports` collection; two read endpoints list and stream reports back, 90-day retention runs on a bucket lifecycle rule plus a Firestore TTL policy |
 | **Structured operational logging** | 28 | `config/logger.ts` + `logger.middleware.ts`: JSON Lines diagnostics, one completion log per request, an `X-Request-Id` correlation id on every response |
 | **Rate limiting & abuse protection** | 29 | Two layers of fixed-window Redis counters — pre-auth by IP, post-auth by user and company, with stricter per-user limits on the three expensive endpoints; 429 `RATE_LIMITED`, fail-open on Redis failure |
+| **Firestore query pushdown** | 30 | Eight list methods across six collections order, paginate and count in Firestore instead of in memory; page 1 costs O(limit) reads rather than O(all documents) |
 
 ### Operational logging (Milestone 28)
 
@@ -109,6 +110,29 @@ Two separate planes that never mix:
 - **Unexpected 500s now log something.** Before this milestone `error.middleware.ts` ran `console.error("Unexpected application error.")` with the error itself never passed — every unexpected failure recorded that one had happened and nothing about where or why. It now logs `errorName`, `errorMessage` and `errorStack` with the request context, at `error`. **401 and 403 log at `warn`**; 400/404/409 add no line of their own, since the completion log already records them. Every response body is byte-identical to before.
 - **Redaction is enforced by the type system.** `LogContext` admits only `string | number | boolean | undefined`, so a body, a header bag, a credentials object or a raw `Error` cannot be passed at all — logging an error requires taking `name`/`message`/`stack` off it by hand, which is exactly the structured form the architecture permits while banning the raw object. `AppError.fields` is never logged: it echoes client input by construction.
 - **`test/log-safety.test.ts` is the drift pin** — a source scan asserting no `console.*` survives in `src/` outside the two documented places (`config/env.ts`'s pre-boot failure and the logger's own sink), that every message is a string literal with identifiers in the context rather than interpolated into it, that no context names a forbidden field or reads business data off a domain object, and that no raw error is passed. It drives its own rules against crafted violations, so it cannot pass by matching nothing.
+
+### Firestore query pushdown (Milestone 30)
+
+Eight list methods across six collections now ask Firestore to order, paginate and count, instead of reading their whole filtered set and doing it in Node.
+
+| Collection | Methods | Ordering |
+|---|---|---|
+| `activity_logs` | `listByCompany` | `createdAt` desc |
+| `conversations` | `listByOwner` | `lastMessageAt` desc, `conversationId` **asc** |
+| `messages` | `listByConversation`, `listRecentByConversation` | `createdAt` asc / desc |
+| `notifications` | `listByOwner` | `createdAt` desc |
+| `analytics` | `listByCompany`, `listByApplication` | `date` desc (+ `createdAt` desc) |
+| `integrations` | `listByCompany` | `createdAt` desc |
+
+- **No API changed.** Same repository interfaces, same result shapes, same frozen `?page=&limit=` contract, same ordering. The 1561 pre-existing tests pass unaltered, which is the proof; `test/firestore-pushdown.test.ts` covers what they cannot see.
+- **The defect is cost, not correctness.** `activity_logs` and `messages` have no TTL and grow without bound, yet listing page 1 read every document behind it. Page 1 is now O(limit).
+- **Offset pagination is kept (D2)** rather than cursors, which would have changed a frozen contract, and `total` comes from Firestore's `count()` aggregation (D3).
+- **`notifications` issues a second `count()`.** `unreadCount` is computed over every notification the owner has, *independently* of the `isRead` filter — a bell badge must read the same on the read and the unread tab — so it cannot be derived from the filtered `total`.
+- **Missing ordering fields are excluded, not sorted last (D1).** Safe here and strictly better than before: every write is a full-entity `set()`, every ordering field is non-optional on its entity, and a document that lacked one previously reached `localeCompare` and returned a 500 for the whole listing.
+- **Tie-breakers are free.** Document id equals entity id in every collection, and Firestore appends `__name__` in the direction of the last `orderBy`. The one exception is **D5** — `conversations` orders `lastMessageAt` descending then `conversationId` **ascending**, the only mixed-direction ordering in the codebase, so it is declared as its own index.
+- **DELETED is excluded with `in`, not `!=`.** An inequality would have to be the first ordered field, which would make the frozen "sorted using lastMessageAt" ordering unexpressible.
+- **`reports` and `ai_roles` are deliberately excluded.** `reports` cannot be pushed down at all: the expiry exclusion is a range on `expiresAt` while the ordering is `reportDate`, and Firestore requires the range field to be ordered first — filtering expiry after a bounded page would return short pages and a wrong `total`. `ai_roles` is a handful of documents per company, so pushdown buys nothing while carrying the only real missing-field risk in the codebase.
+- **Two limits are stated rather than solved.** Deep offset pages still bill skipped reads, so the fix is to page 1 and the shallow pages that matter, not to arbitrary depth. And index-direction behaviour rests on documented Firestore reverse-scan semantics, **not on measurement** — no emulator was added, by decision, so the first deploy against real Firestore is the verification step.
 
 ### Rate limiting (Milestone 29)
 
@@ -698,14 +722,23 @@ Two things must be configured per environment before serving traffic: the **Fire
 
 ### Firestore composite indexes and the report TTL policy
 
-**Deploy the indexes before serving traffic.** Firestore maintains single-field indexes automatically and can serve an all-equality query by merging them, but a query combining equality filters with a range filter on a *different* field needs a declared composite index — without it Firestore raises `FAILED_PRECONDITION` at request time. Two shipped read paths have exactly that shape:
+**Deploy the indexes before serving traffic.** Firestore maintains single-field indexes automatically and can serve an all-equality query by merging them, but a query that combines equality filters with **either** a range filter on a different field **or** an `orderBy` needs a declared composite index — without it Firestore raises `FAILED_PRECONDITION` at request time. These shipped read paths have that shape:
 
 | Endpoint | Query | Since |
 |---|---|---|
 | `GET /api/analytics/application/:applicationId?from=&to=` | `companyId ==` + `applicationId ==` + `date >=` / `<=` | Milestone 13 |
 | `GET /api/activity-logs?userId=&action=&resource=&from=&to=` | `companyId ==` [+ `userId ==`] [+ `action ==`] [+ `resource ==`] + `createdAt >=` / `<=` | Milestone 20 |
+| `GET /api/analytics` | `companyId ==` + order by `date`, `createdAt` | Milestone 30 |
+| `GET /api/chat/conversations` | `companyId ==` + `userId ==` + `applicationId ==` + `status in` + order by `lastMessageAt`, `conversationId` | Milestone 30 |
+| `GET /api/chat/conversations/:conversationId/messages` | `conversationId ==` + `companyId ==` + `userId ==` + order by `createdAt` | Milestone 30 |
+| `GET /api/notifications[?isRead=]` | `companyId ==` + `userId ==` [+ `isRead ==`] + order by `createdAt` | Milestone 30 |
+| `GET /api/integrations[?status=]` | `companyId ==` [+ `status ==`] + order by `createdAt` | Milestone 30 |
 
-`firestore.indexes.json` declares the **nine** indexes these require: one for `analytics`, and eight for `activity_logs` — the frozen query contract makes all three of its equality filters optional and combinable, and every one of those 2³ combinations can be paired with the date range, so each needs its own index. No index is ordering-driven: every repository sorts and paginates in memory and issues no `orderBy`.
+`firestore.indexes.json` declares the **sixteen** indexes these require. Eight are the `activity_logs` ones: the frozen query contract makes all three of its equality filters optional and combinable, and every one of those 2³ combinations can be paired with the date range, so each needs its own index — Milestone 30 added none there, because that query's range field and its ordering field are the same. The remaining eight are one Milestone 23 `analytics` date-range index plus **seven ordering-driven indexes added by Milestone 30**, covering the five collections whose listings it pushed down.
+
+**The seven Milestone 30 indexes must be deployed before those listings serve traffic.** They are new query shapes, so an environment running this code against an index set deployed before Milestone 30 will answer those endpoints with `FAILED_PRECONDITION`.
+
+Index *directions* rest on Firestore's documented ability to scan an index in reverse, not on measurement — no emulator is part of this repository, by decision — so the first deploy is where that assumption is confirmed.
 
 From this `backend` directory:
 
@@ -717,7 +750,7 @@ Index builds run in the background; `GET /api/analytics` and the unfiltered `GET
 
 The same file and the same command also deploy Milestone 27's **TTL policy** on `reports.expiresAt` (a `fieldOverrides` entry, not an index). Until it is deployed, expired report metadata is never deleted — the read endpoints still hide it, so this is a storage-cost issue rather than a correctness one.
 
-The set is not maintained by hand. `test/firestore-indexes.test.ts` drives every Firestore repository through every query-issuing method and every reachable filter combination against a recording client, then asserts that each captured equality-plus-range query is covered by an index in the file — and that no declared index is unused.
+The set is not maintained by hand. `test/firestore-indexes.test.ts` drives every Firestore repository through every query-issuing method and every reachable filter combination against a recording client, then asserts that each captured query needing a composite index — equality plus a range, or equality plus an ordering — is covered by an index in the file, and that no declared index is unused. Milestone 30 extended it rather than relaxing it: it now records `orderBy`, asserts Firestore's rule that a range field must be ordered first, treats an index and its exact reverse as one index, and carries a guard so the ordering half of the coverage rule cannot pass vacuously.
 
 That pins automatically: any change to the shape of a query the driver already exercises, a removed or altered index, a stale index left behind, and — for the nine repositories whose structural client interface accepts `"=="` only, including Milestone 25's `notification_recipients` — the introduction of a range filter at all, since that requires widening the operator union, which a source scan asserts against. It does **not** pin a *new* query-issuing method or a *new* filter field on `activity_logs` or `analytics`, the two repositories that are already range-capable: the driver enumerates their calls by hand, so extending either one means extending the driver in the same change, or the new query goes uncaptured and its index can be missed.
 
@@ -773,7 +806,8 @@ These suites verify that the real modules fit together, rather than testing each
 
 | Suite | Boundary verified |
 |---|---|
-| `firestore-indexes.test.ts` | Every Firestore repository against a recording client: each captured equality-plus-range query is covered by an index in `firestore.indexes.json`, no declared index is unused, and only the analytics and activity-log repositories can issue a range filter at all |
+| `firestore-indexes.test.ts` | Every Firestore repository against a recording client: each captured query needing a composite index — equality plus a range, or equality plus an ordering — is covered by an index in `firestore.indexes.json`, no declared index is unused, a range-filtered query orders by its range field first, and only the analytics and activity-log repositories can issue a range filter at all |
+| `firestore-pushdown.test.ts` | What the result-level suites cannot see: a page materialises only its own documents rather than everything behind it, `total` and `unreadCount` come back correct and independent, ties break on the document id, the D5 mixed-direction conversation ordering holds, a soft-deleted conversation is excluded by Firestore rather than after the fact, and a document missing its ordering field is omitted rather than crashing the listing |
 | `app.routes.test.ts` | The real `app.ts` and the real route files: the mounted method+path set is exactly the frozen API surface, each route is `requirePermission → validateRequest → controller` beneath a router-level `authenticateJwt → postAuthRateLimit → observeNotificationRecipient`, the operational logger and pre-auth rate limiter are the first two middleware ahead of `express.json`, and every route answers the standard 401 envelope unauthenticated |
 | `rate-limit.policy.test.ts` | The pure policy: the six frozen limits, the three identities, endpoint rules added on top of the general ones, near-miss paths that must not match, fixed-window key and reset arithmetic, and `TRUST_PROXY` parsing |
 | `rate-limit.repository.test.ts` | The Redis fixed-window counter: counting within a window, a new key per window, `INCR` before `EXPIRE`, the TTL re-armed on every hit, and failures propagating rather than being swallowed |
@@ -797,7 +831,7 @@ Because authentication is the first middleware on every router, the route-level 
 
 ## Roadmap
 
-Milestones 1–29 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; with WhatsApp Report Delivery (M26) **every row of the notification trigger table now fires**; with Report Storage & Retention (M27) **every node of the frozen Report Generation Flow is implemented** and a generated report survives its own delivery; with Structured Operational Logging (M28) every unexpected failure is diagnosable through a correlation id the client is handed on every response; and with Rate Limiting & Abuse Protection (M29) **no single caller, tenant or unauthenticated source can drive the Copilot's OpenAI spend or a customer's own API without bound**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
+Milestones 1–30 are complete. With Access Control (M22) implemented, **every API table in the frozen architecture has a working implementation**; with the composite indexes (M23) those APIs can serve their full query contracts against real Firestore; with Hybrid Tool Search (M24) every node of the frozen LangGraph workflow diagram is implemented in substance rather than standing in for itself; with Notification Recipient Resolution (M25) every deferred `Create Activity Log` and `Create Notification` node became addressable; with WhatsApp Report Delivery (M26) **every row of the notification trigger table now fires**; with Report Storage & Retention (M27) **every node of the frozen Report Generation Flow is implemented** and a generated report survives its own delivery; with Structured Operational Logging (M28) every unexpected failure is diagnosable through a correlation id the client is handed on every response; with Rate Limiting & Abuse Protection (M29) **no single caller, tenant or unauthenticated source can drive the Copilot's OpenAI spend or a customer's own API without bound**; and with Firestore Query Pushdown (M30) **a page of a listing no longer costs a read of everything behind it**. The next milestone is not yet defined; the remaining architecture features are listed below, and each is blocked on a decision the architecture does not currently supply rather than on effort.
 
 **Not yet implemented** (documented in the frozen architecture, scheduled for later milestones):
 
@@ -807,4 +841,4 @@ Milestones 1–29 are complete. With Access Control (M22) implemented, **every A
 - The activity-log trigger table's optional per-chat-turn rows ("User Sent Message", "AI Generated Response"), which fire on every turn and would double the Firestore writes per message
 - **Notification preferences and `redirectPath`** — who wants which notification, and where clicking one leads. Neither is defined anywhere in the architecture: there is no preferences collection or API, and no frontend route map the backend could populate `redirectPath` from
 - **Re-sending or regenerating a stored report** — a report can now be re-read, but there is no endpoint that re-delivers one or forces a regeneration; the architecture defines neither, and both carry idempotency questions of their own
-- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Milestone 27 adds a required `FIREBASE_STORAGE_BUCKET`, a Firestore TTL policy that ships with the index deploy, and a **90-day Cloud Storage lifecycle rule** that has to be configured on the bucket out of band. Milestone 29 adds `TRUST_PROXY`, optional but **required in any environment behind a proxy or load balancer**: the pre-auth layer counts against Express's own `request.ip`, and left unset behind a proxy every request arriving through it shares one bucket. Remaining: the architecture's directory tree names `config/swagger.ts`, `config/constants.ts` and `shared/middleware/tenant.middleware.ts`, none of which has defined behaviour or has been built — `config/logger.ts` and `logger.middleware.ts` were built in Milestone 28, and `rateLimit.middleware.ts` in Milestone 29. Every list repository also reads its whole filtered set and sorts/paginates in memory, which is appropriate at the expected per-company document counts but is not a strategy that scales indefinitely
+- **Deployment/infrastructure gaps** — the Firestore composite indexes were closed by Milestone 23 (`firebase.json` + `firestore.indexes.json`, see [Deployment](#deployment)); they still have to be *deployed* to each environment. Milestone 26 adds five optional `WHATSAPP_*` variables and a **pre-approved Meta message template**, which has to be registered and approved out-of-band before delivery can succeed in any environment. Milestone 27 adds a required `FIREBASE_STORAGE_BUCKET`, a Firestore TTL policy that ships with the index deploy, and a **90-day Cloud Storage lifecycle rule** that has to be configured on the bucket out of band. Milestone 29 adds `TRUST_PROXY`, optional but **required in any environment behind a proxy or load balancer**: the pre-auth layer counts against Express's own `request.ip`, and left unset behind a proxy every request arriving through it shares one bucket. Remaining: the architecture's directory tree names `config/swagger.ts`, `config/constants.ts` and `shared/middleware/tenant.middleware.ts`, none of which has defined behaviour or has been built — `config/logger.ts` and `logger.middleware.ts` were built in Milestone 28, and `rateLimit.middleware.ts` in Milestone 29. Milestone 30 adds a deployment step of its own: **its seven new composite indexes must be deployed before the affected listings serve traffic**, or Firestore answers them with `FAILED_PRECONDITION`. Two limits of that milestone remain by decision rather than oversight: deep offset pages still bill the reads they skip, so the fix is to page 1 and the shallow pages that matter rather than to arbitrary depth; and the `reports` and `ai_roles` listings still sort and paginate in memory — `reports` because Firestore cannot order by `reportDate` while range-filtering `expiresAt`, and `ai_roles` because the dataset does not justify it. Index-direction behaviour also rests on documented Firestore reverse-scan semantics rather than on emulator measurement
