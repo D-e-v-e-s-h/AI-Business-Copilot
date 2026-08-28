@@ -3,6 +3,7 @@ import { Router } from "express";
 import { aiPermissionRoutes } from "../../ai-permissions/routes/ai-permission.routes.js";
 import { authenticateJwt } from "../../../shared/middleware/auth.middleware.js";
 import { observeNotificationRecipient } from "../../../shared/middleware/observe-recipient.middleware.js";
+import { postAuthRateLimit } from "../../../shared/middleware/rateLimit.middleware.js";
 import { aiRoleRoutes } from "./ai-role.routes.js";
 
 /**
@@ -28,6 +29,13 @@ import { aiRoleRoutes } from "./ai-role.routes.js";
 export const accessControlRoutes = Router();
 
 accessControlRoutes.use(authenticateJwt());
+// Milestone 29 — Architecture_Design.excalidraw MIDDLEWARE ORDER:
+//   … → JWT Auth → Post-auth Rate Limit → Authorization → Validation.
+// Immediately after authentication, which is the first point a verified
+// companyId/userId exists, and ahead of everything that costs anything: a shed
+// request never reaches requirePermission's Firestore/Redis lookup, never
+// touches the recipient directory and never reaches a controller.
+accessControlRoutes.use(postAuthRateLimit());
 // Milestone 25 — "Users are recorded when they make an authenticated request"
 // (Architecture_Design.excalidraw, notification_recipients). Registered with
 // .use() straight after authentication so it sees only verified identities, and

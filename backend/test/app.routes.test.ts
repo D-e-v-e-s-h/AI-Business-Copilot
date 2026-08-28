@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { app } from "../src/app.js";
 import { createLogger, resetLogger } from "../src/config/logger.js";
+import { resetRateLimitCounter } from "../src/infrastructure/redis/rate-limit.repository.js";
 import { accessControlRoutes } from "../src/modules/ai-roles/routes/access-control.routes.js";
 import { activityLogRoutes } from "../src/modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "../src/modules/analytics/routes/analytics.routes.js";
@@ -35,8 +36,20 @@ import { request } from "./helpers/http.js";
  */
 resetLogger(createLogger("debug", { sink: () => undefined }));
 
+/**
+ * Milestone 29. The real `app.ts` now rate limits before authentication, and the
+ * default counter resolves the shared Redis client — which imports
+ * `config/env.ts`, which exits the process when the environment is incomplete.
+ * These tests deliberately run with no infrastructure at all, so the counter is
+ * installed here through the same seam `resetLogger` uses. It always allows:
+ * limiting behaviour is asserted by `rateLimit.middleware.test.ts`, and what this
+ * suite asserts about it is structural.
+ */
+resetRateLimitCounter({ hit: async () => 1 });
+
 test.after(() => {
   resetLogger();
+  resetRateLimitCounter();
 });
 
 /** The frozen REST surface: Architecture_Design.excalidraw's API tables. */
@@ -248,26 +261,42 @@ test("every route runs authentication → authorization → validation → contr
   }
 });
 
-test("every mount records the caller in the recipient directory, straight after authenticating", () => {
-  // Milestone 25. The directory is only as complete as the surface that feeds
-  // it, so a router that authenticates but forgets to observe would silently
-  // shrink the audience of every scheduled notification for that tenant — with
-  // nothing failing. This asserts the pairing on the real route files.
+test("every mount rate limits and records the caller, in that order, straight after authenticating", () => {
+  // Milestone 25 + Milestone 29. Two guarantees on the real route files:
+  //
+  //  - The directory is only as complete as the surface that feeds it, so a
+  //    router that authenticates but forgets to observe would silently shrink
+  //    the audience of every scheduled notification for that tenant.
+  //  - A router that authenticates but forgets postAuthRateLimit() would leave
+  //    that whole module uncounted against the user and company ceilings, with
+  //    nothing else failing.
+  //
+  // The order is the frozen MIDDLEWARE ORDER's: JWT Auth -> Post-auth Rate
+  // Limit -> ... The limiter is ahead of the observation deliberately, so a shed
+  // request does no work at all.
   for (const [mountPath, { router }] of Object.entries(EXPECTED_ROUTES)) {
     const middlewareLayers = layersOf(router).filter((layer) => !layer.route && !nestedRouterOf(layer));
 
     assert.equal(
       middlewareLayers.length,
-      2,
-      `${mountPath} should register exactly authenticateJwt() then observeNotificationRecipient()`
+      3,
+      `${mountPath} should register exactly authenticateJwt() then postAuthRateLimit() then observeNotificationRecipient()`
     );
 
-    // Both are registered with .use() before any route or sub-router, so they
-    // are the first two layers and every path beneath the mount inherits them.
-    const [first, second] = layersOf(router);
+    // All three are registered with .use() before any route or sub-router, so
+    // they are the first three layers and every path beneath the mount inherits
+    // them.
+    const [first, second, third] = layersOf(router);
     assert.equal(first?.route, undefined, `${mountPath} does not authenticate before its first route`);
-    assert.equal(second?.route, undefined, `${mountPath} does not observe before its first route`);
-    assert.equal(nestedRouterOf(second!), undefined, `${mountPath} mounts a sub-router before observing`);
+    assert.equal(second?.route, undefined, `${mountPath} does not rate limit before its first route`);
+    assert.equal(third?.route, undefined, `${mountPath} does not observe before its first route`);
+    assert.equal(nestedRouterOf(third!), undefined, `${mountPath} mounts a sub-router before observing`);
+
+    assert.equal(
+      (second?.handle as { name?: string } | undefined)?.name,
+      "postAuthRateLimitMiddleware",
+      `${mountPath} must rate limit immediately after authenticating`
+    );
   }
 });
 
@@ -376,6 +405,29 @@ test("the operational logger is the very first middleware on the real app", () =
     "requestLoggerMiddleware",
     "requestLogger() must be registered before express.json and before every router"
   );
+});
+
+/* ------------------------------------------------ Milestone 29: rate limiting */
+
+test("the pre-auth rate limiter is the second middleware on the real app, before express.json", () => {
+  // Architecture_Design.excalidraw MIDDLEWARE ORDER:
+  //   Request -> Operational Logger -> Pre-auth Rate Limit -> JWT Auth -> ...
+  //
+  // Position is the guarantee again: mounted after express.json, a flood of
+  // malformed bodies would be parsed before being shed; mounted before the
+  // logger, a shed request would carry no requestId and produce no completion
+  // log.
+  const layers = layersOf(app.router ?? (app as unknown as { _router: unknown })._router);
+  const names = layers.map((layer) => (layer.handle as { name?: string } | undefined)?.name);
+
+  assert.deepEqual(
+    names.slice(0, 2),
+    ["requestLoggerMiddleware", "preAuthRateLimitMiddleware"],
+    "the operational logger must run first, then the pre-auth rate limiter"
+  );
+
+  const jsonIndex = names.findIndex((name) => name === "jsonParser");
+  assert.ok(jsonIndex > 1, "express.json must be registered after the pre-auth rate limiter");
 });
 
 test("every response carries an X-Request-Id, whatever its status", async () => {

@@ -3,6 +3,7 @@ import { Router } from "express";
 import { authenticateJwt } from "../../../shared/middleware/auth.middleware.js";
 import { requirePermission } from "../../../shared/middleware/authorize.middleware.js";
 import { observeNotificationRecipient } from "../../../shared/middleware/observe-recipient.middleware.js";
+import { postAuthRateLimit } from "../../../shared/middleware/rateLimit.middleware.js";
 import { validateRequest } from "../../../shared/middleware/validation.middleware.js";
 import { conversationRoutes } from "../conversation/routes/conversation.routes.js";
 import { messageRoutes } from "../message/routes/message.routes.js";
@@ -24,6 +25,13 @@ import { sendMessageRequestSchema } from "../dto/send-message.request.js";
 export const chatRoutes = Router();
 
 chatRoutes.use(authenticateJwt());
+// Milestone 29 — Architecture_Design.excalidraw MIDDLEWARE ORDER:
+//   … → JWT Auth → Post-auth Rate Limit → Authorization → Validation.
+// Immediately after authentication, which is the first point a verified
+// companyId/userId exists, and ahead of everything that costs anything: a shed
+// request never reaches requirePermission's Firestore/Redis lookup, never
+// touches the recipient directory and never reaches a controller.
+chatRoutes.use(postAuthRateLimit());
 // Milestone 25 — "Users are recorded when they make an authenticated request"
 // (Architecture_Design.excalidraw, notification_recipients). Registered with
 // .use() straight after authentication so it sees only verified identities, and

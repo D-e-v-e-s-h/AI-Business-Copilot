@@ -1,5 +1,6 @@
 import express from "express";
 
+import { resolveTrustProxySetting } from "./config/rate-limit.js";
 import { accessControlRoutes } from "./modules/ai-roles/routes/access-control.routes.js";
 import { activityLogRoutes } from "./modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "./modules/analytics/routes/analytics.routes.js";
@@ -12,10 +13,30 @@ import { AppError } from "./shared/errors/app-error.js";
 import { ERROR_CODES } from "./shared/errors/error-codes.js";
 import { errorMiddleware } from "./shared/middleware/error.middleware.js";
 import { requestLogger } from "./shared/middleware/logger.middleware.js";
+import { preAuthRateLimit } from "./shared/middleware/rateLimit.middleware.js";
 
 export const app = express();
 
 app.disable("x-powered-by");
+
+// Milestone 29. `request.ip` — which the pre-auth rate limit counts against — is
+// the socket address unless Express is told which proxy hops to trust, and the
+// correct value is deployment-specific. Left at Express's own default (`false`)
+// when `TRUST_PROXY` is unset: trusting every proxy unconditionally would let any
+// client spoof its own pre-auth identity with a forwarded header, which is worse
+// than bucketing a whole load balancer together. There is deliberately no
+// `X-Forwarded-For` parsing anywhere in this codebase.
+//
+// Read from `process.env` rather than through `config/env.ts`, which exits the
+// process on invalid configuration: `app.ts` is imported by tests that never
+// load an environment, and a module that could take the process down on import
+// has no business at the top of the application graph. `config/env.ts` still
+// declares TRUST_PROXY, so an unusable value fails a real startup by name.
+const trustProxy = resolveTrustProxySetting();
+
+if (trustProxy !== undefined) {
+  app.set("trust proxy", trustProxy);
+}
 
 // Architecture_Design.excalidraw MIDDLEWARE ORDER:
 //   Request → Operational Logger → JWT Authentication Middleware → …
@@ -26,6 +47,16 @@ app.disable("x-powered-by");
 // logger mounted any later would miss the three failures most worth seeing, and
 // those responses would carry no `X-Request-Id` for a caller to quote.
 app.use(requestLogger());
+
+// Architecture_Design.excalidraw MIDDLEWARE ORDER (Milestone 29):
+//   Request → Operational Logger → Pre-auth Rate Limit → JWT Authentication → …
+//
+// Second, and deliberately still ahead of `express.json`: a flood of malformed
+// bodies, unknown paths or unauthenticated probes should be shed before a body
+// is parsed and before a router is consulted. It sits after the logger so a shed
+// request still receives an `X-Request-Id` and still produces a completion log —
+// a 429 nobody can correlate would defeat the point of recording it.
+app.use(preAuthRateLimit());
 
 app.use(express.json({ limit: "1mb" }));
 

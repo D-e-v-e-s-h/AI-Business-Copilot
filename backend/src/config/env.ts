@@ -5,6 +5,7 @@ import { z } from "zod";
 import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
 import { logLevelSchema } from "./logger.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
+import { trustProxySchema } from "./rate-limit.js";
 import { firebaseStorageBucketSchema } from "./storage.js";
 import {
   whatsAppAccessTokenSchema,
@@ -23,6 +24,13 @@ const environmentSchema = z.object({
   // directly and defensively, because it must also work before this module has
   // run and in tests that never load it.
   LOG_LEVEL: logLevelSchema,
+  // Milestone 29 — rate limiting. Optional and unset by default, which is
+  // Express's own default (`false`). The pre-auth layer counts against
+  // `request.ip`, and behind a proxy that is only meaningful once Express is
+  // told which hops to trust; there is no safe default, so a deployment behind a
+  // load balancer must set this. The six limits themselves are NOT configurable:
+  // the Excalidraw states them as architecture, not as configuration.
+  TRUST_PROXY: trustProxySchema,
   FIREBASE_PROJECT_ID: z.string().trim().min(1, "FIREBASE_PROJECT_ID is required"),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().trim().min(1).optional(),
   // Milestone 27 — report storage. Required, unlike the WhatsApp credentials
