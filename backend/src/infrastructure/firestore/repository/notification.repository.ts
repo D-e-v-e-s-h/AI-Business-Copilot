@@ -36,8 +36,16 @@ export interface NotificationFirestoreDocumentRef {
   delete(): Promise<unknown>;
 }
 
+export interface NotificationFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface NotificationFirestoreQuery {
   where(field: string, op: "==", value: unknown): NotificationFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): NotificationFirestoreQuery;
+  offset(count: number): NotificationFirestoreQuery;
+  limit(count: number): NotificationFirestoreQuery;
+  count(): NotificationFirestoreAggregateQuery;
   get(): Promise<NotificationFirestoreQuerySnapshot>;
 }
 
@@ -86,26 +94,45 @@ export class FirestoreNotificationRepository implements NotificationRepository {
     return this.toEntity(data);
   }
 
+  /**
+   * Milestone 30. Three Firestore queries rather than one whole-collection read:
+   * the page itself, a `count()` for `total`, and a second `count()` for
+   * `unreadCount`.
+   *
+   * The second count is not redundant. `unreadCount` is computed over every
+   * notification the owner has, *independently* of the `isRead` filter — a bell
+   * badge must read the same on the read and the unread tab — so it cannot be
+   * derived from the filtered `total`.
+   *
+   * Newest first. `notificationId` still breaks ties: it is the document id, and
+   * Firestore appends `__name__` in the direction of the last explicit
+   * `orderBy`, which is descending here.
+   */
   public async listByOwner(owner: NotificationOwner, filter: ListNotificationsFilter): Promise<ListNotificationsResult> {
-    const owned = await this.ownedNotifications(owner);
+    const owned = this.ownedQuery(owner);
+    const matching = filter.isRead === undefined ? owned : owned.where("isRead", "==", filter.isRead);
 
-    // Computed over every notification the owner has, before the isRead filter
-    // is applied: a bell badge must read the same on the read and unread tabs.
-    const unreadCount = owned.filter((notification) => !notification.isRead).length;
+    const [total, unreadCount] = await Promise.all([
+      matching.count().get().then((aggregate) => aggregate.data().count),
+      owned
+        .where("isRead", "==", false)
+        .count()
+        .get()
+        .then((aggregate) => aggregate.data().count)
+    ]);
 
-    const matching =
-      filter.isRead === undefined ? owned : owned.filter((notification) => notification.isRead === filter.isRead);
+    const snapshot = await matching
+      .orderBy("createdAt", "desc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .get();
 
-    // Newest first — a notification list is read top-down and the most recent
-    // one matters most. `notificationId` breaks ties deterministically so
-    // pagination cannot show or skip the same document twice when timestamps
-    // collide (the Milestone 19/20 ordering rule).
-    matching.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.notificationId.localeCompare(a.notificationId));
+    const items = snapshot.docs
+      .map((doc) => doc.data())
+      .filter((data): data is Record<string, unknown> => Boolean(data))
+      .map((data) => this.toEntity(data));
 
-    const total = matching.length;
-    const start = (filter.page - 1) * filter.limit;
-
-    return { items: matching.slice(start, start + filter.limit), total, unreadCount };
+    return { items, total, unreadCount };
   }
 
   public async markAllRead(owner: NotificationOwner, updatedAt: string): Promise<number> {
@@ -142,13 +169,27 @@ export class FirestoreNotificationRepository implements NotificationRepository {
     return owned.length;
   }
 
-  /** Every notification of one owner. Both ownership keys are always applied. */
-  private async ownedNotifications(owner: NotificationOwner): Promise<Notification[]> {
-    const snapshot = await this.firestoreClient
+  /**
+   * The ownership-scoped query every owner read starts from. Both ownership
+   * keys are always applied.
+   */
+  private ownedQuery(owner: NotificationOwner): NotificationFirestoreQuery {
+    return this.firestoreClient
       .collection(NOTIFICATIONS_COLLECTION)
       .where("companyId", "==", owner.companyId)
-      .where("userId", "==", owner.userId)
-      .get();
+      .where("userId", "==", owner.userId);
+  }
+
+  /**
+   * Every notification of one owner, materialised.
+   *
+   * Still whole-set reads, and deliberately so: both remaining callers are the
+   * bulk write paths (`markAllRead`, `deleteAll`), which by definition touch
+   * every one of the owner's documents. Milestone 30 removed the whole-set read
+   * from the *listing* path, which is the one that grew without bound.
+   */
+  private async ownedNotifications(owner: NotificationOwner): Promise<Notification[]> {
+    const snapshot = await this.ownedQuery(owner).get();
 
     return snapshot.docs
       .map((doc) => doc.data())

@@ -67,25 +67,60 @@ const describeIndex = (index: CompositeIndex): string =>
 // A Firestore client that answers nothing and records every query shape
 // --------------------------------------------------------------------------
 
-type FirestoreOperator = "==" | ">=" | "<=";
+type FirestoreOperator = "==" | ">=" | "<=" | "in";
+
+type FirestoreDirection = "asc" | "desc";
+
+type RecordedOrder = { field: string; direction: FirestoreDirection };
 
 /**
  * One query as Firestore would have to plan it: which fields carry equality
- * constraints, and which single field carries a range constraint. `>=` and
- * `<=` on the same field are one range, which is why this is a field name
- * rather than a list.
+ * constraints, which single field carries a range constraint, and the sequence
+ * of fields it is ordered by.
+ *
+ * `in` counts as equality: it constrains a field to a fixed set rather than to
+ * an open interval, so it sits with the equality prefix in an index and — unlike
+ * an inequality — does not have to be the first ordered field. That is exactly
+ * why Milestone 30's conversation listing excludes DELETED with `in` rather than
+ * with `!=`.
+ *
+ * Milestone 30 added `orderBy`: an equality-filtered query that orders by
+ * another field needs a composite index just as an equality-plus-range one does.
  */
-type RecordedQuery = { collection: string; equality: string[]; range: string | null };
+type RecordedQuery = {
+  collection: string;
+  equality: string[];
+  range: string | null;
+  orderBy: RecordedOrder[];
+};
 
 type RecordedFilter = { field: string; op: FirestoreOperator };
 
-const toRecordedQuery = (collection: string, filters: readonly RecordedFilter[]): RecordedQuery => {
-  const equality = filters.filter((filter) => filter.op === "==").map((filter) => filter.field);
-  const ranges = [...new Set(filters.filter((filter) => filter.op !== "==").map((filter) => filter.field))];
+const isEqualityOperator = (op: FirestoreOperator): boolean => op === "==" || op === "in";
+
+const toRecordedQuery = (
+  collection: string,
+  filters: readonly RecordedFilter[],
+  orderBy: readonly RecordedOrder[]
+): RecordedQuery => {
+  const equality = filters.filter((filter) => isEqualityOperator(filter.op)).map((filter) => filter.field);
+  const ranges = [...new Set(filters.filter((filter) => !isEqualityOperator(filter.op)).map((filter) => filter.field))];
 
   assert.ok(ranges.length <= 1, `${collection} issued a query with range filters on ${ranges.length} fields`);
 
-  return { collection, equality, range: ranges[0] ?? null };
+  const range = ranges[0] ?? null;
+
+  // Firestore's own rule, asserted here so a repository cannot quietly write a
+  // query it would reject at runtime.
+  if (range !== null && orderBy.length > 0) {
+    assert.equal(
+      orderBy[0]?.field,
+      range,
+      `${collection} orders by ${orderBy[0]?.field} while range-filtering ${range}; Firestore requires the range field to be ordered first`
+    );
+  }
+
+  return { collection, equality, range, orderBy: [...orderBy] };
 };
 
 class RecordingQuery {
@@ -93,16 +128,51 @@ class RecordingQuery {
     private readonly collectionName: string,
     private readonly recorded: RecordedQuery[],
     private readonly documents: ReadonlyArray<Record<string, unknown>>,
-    private readonly filters: readonly RecordedFilter[] = []
+    private readonly filters: readonly RecordedFilter[] = [],
+    private readonly orders: readonly RecordedOrder[] = []
   ) {}
 
   public where(field: string, op: FirestoreOperator, _value: unknown): RecordingQuery {
-    return new RecordingQuery(this.collectionName, this.recorded, this.documents, [...this.filters, { field, op }]);
+    return new RecordingQuery(
+      this.collectionName,
+      this.recorded,
+      this.documents,
+      [...this.filters, { field, op }],
+      this.orders
+    );
+  }
+
+  /** Milestone 30: ordering is an index requirement, so it is recorded. */
+  public orderBy(field: string, direction: FirestoreDirection): RecordingQuery {
+    return new RecordingQuery(this.collectionName, this.recorded, this.documents, this.filters, [
+      ...this.orders,
+      { field, direction }
+    ]);
+  }
+
+  /** `offset` narrows the result, never the index requirement. */
+  public offset(_count: number): RecordingQuery {
+    return this;
   }
 
   /** Milestone 7's `.limit(1)` narrows the result, never the index requirement. */
   public limit(_count: number): RecordingQuery {
     return this;
+  }
+
+  /**
+   * An aggregation runs against the same index as the query it aggregates, so it
+   * is recorded with the same shape — minus the ordering, which a count does not
+   * apply.
+   */
+  public count() {
+    return {
+      get: async () => {
+        this.recorded.push(toRecordedQuery(this.collectionName, this.filters, []));
+
+        return { data: () => ({ count: this.documents.length }) };
+      }
+    };
   }
 
   /**
@@ -118,7 +188,7 @@ class RecordingQuery {
   }
 
   public async get() {
-    this.recorded.push(toRecordedQuery(this.collectionName, this.filters));
+    this.recorded.push(toRecordedQuery(this.collectionName, this.filters, this.orders));
 
     const docs = this.documents.map((data) => ({
       exists: true,
@@ -262,28 +332,84 @@ const captureRepositoryQueries = async (): Promise<RecordedQuery[]> => {
 // --------------------------------------------------------------------------
 
 /**
- * Firestore serves an equality-plus-range query from an index whose leading
- * fields are exactly the equality-filtered ones (their order among themselves
- * does not matter) followed by the range field.
+ * The trailing fields of the index a query needs, in order: the fields it is
+ * ordered by, or — when it orders by nothing — the single range field.
+ *
+ * When a query both range-filters and orders, Firestore requires the range field
+ * to be ordered first (asserted in `toRecordedQuery`), so the ordering sequence
+ * already begins with it and it is not counted twice.
+ */
+const trailingFields = (query: RecordedQuery): string[] =>
+  query.orderBy.length > 0 ? query.orderBy.map((order) => order.field) : query.range === null ? [] : [query.range];
+
+/**
+ * Whether the index's declared directions can serve the query's ordering.
+ *
+ * **An index and its exact reverse are the same index**: Firestore scans an
+ * index backwards to serve the reversed order. So the directions must either all
+ * match or all be opposite — a partial match cannot be served, which is why the
+ * one mixed-direction ordering in the codebase (Milestone 30 decision D5,
+ * `lastMessageAt DESC` then `conversationId ASC`) has to be declared explicitly
+ * rather than riding on an all-ascending index.
+ *
+ * Equality-filtered fields are excluded: their direction is irrelevant, because
+ * an equality constraint pins them to a single value.
+ */
+const directionsServe = (index: CompositeIndex, query: RecordedQuery): boolean => {
+  if (query.orderBy.length === 0) {
+    return true;
+  }
+
+  const declared = index.fields.slice(query.equality.length).map((field) => field.order === "DESCENDING" ? "desc" : "asc");
+  const wanted = query.orderBy.map((order) => order.direction);
+
+  const sameDirection = wanted.every((direction, position) => declared[position] === direction);
+  const reversed = wanted.every((direction, position) => declared[position] !== direction);
+
+  return sameDirection || reversed;
+};
+
+/**
+ * Firestore serves a query from an index whose leading fields are exactly the
+ * equality-filtered ones (their order among themselves does not matter),
+ * followed by the range and/or ordering fields in sequence.
  */
 const indexServes = (index: CompositeIndex, query: RecordedQuery): boolean => {
-  if (index.collectionGroup !== query.collection || query.range === null) {
+  if (index.collectionGroup !== query.collection) {
+    return false;
+  }
+
+  const trailing = trailingFields(query);
+
+  if (trailing.length === 0) {
     return false;
   }
 
   const fields = index.fields.map((field) => field.fieldPath);
 
-  if (fields.length !== query.equality.length + 1 || fields.at(-1) !== query.range) {
+  if (fields.length !== query.equality.length + trailing.length) {
     return false;
   }
 
-  const leading = new Set(fields.slice(0, -1));
+  const leading = new Set(fields.slice(0, query.equality.length));
 
-  return leading.size === query.equality.length && query.equality.every((field) => leading.has(field));
+  if (leading.size !== query.equality.length || !query.equality.every((field) => leading.has(field))) {
+    return false;
+  }
+
+  return (
+    fields.slice(query.equality.length).every((field, position) => field === trailing[position]) &&
+    directionsServe(index, query)
+  );
 };
 
-/** Only an equality-plus-range query needs a declared composite index. */
-const needsCompositeIndex = (query: RecordedQuery): boolean => query.range !== null && query.equality.length > 0;
+/**
+ * A query needs a declared composite index when it combines equality filters
+ * with anything Firestore cannot serve from a single-field index: a range on
+ * another field, or an ordering.
+ */
+const needsCompositeIndex = (query: RecordedQuery): boolean =>
+  query.equality.length > 0 && trailingFields(query).length > 0;
 
 // --------------------------------------------------------------------------
 // Tests
@@ -308,7 +434,13 @@ test("the index file is well formed", () => {
     assert.ok(index.fields.length >= 2, `${describeIndex(index)} has fewer than two fields, so Firestore indexes it automatically`);
 
     for (const field of index.fields) {
-      assert.equal(field.order, "ASCENDING", `${describeIndex(index)} declares an unexpected order on ${field.fieldPath}`);
+      // Milestone 30 introduced descending orders: a listing ordered newest-first
+      // declares the direction it actually queries in, rather than relying on the
+      // reader to know Firestore can scan an index backwards.
+      assert.ok(
+        field.order === "ASCENDING" || field.order === "DESCENDING",
+        `${describeIndex(index)} declares an unexpected order on ${field.fieldPath}`
+      );
     }
   }
 
@@ -324,6 +456,13 @@ test("every query the repositories issue that needs a composite index is declare
   // this file stopped driving it — the coverage assertion below would pass
   // vacuously.
   assert.ok(queries.length >= 50, `expected the repositories to issue at least 50 queries, captured ${queries.length}`);
+
+  // Milestone 30: at least one captured query must actually be ordered, or the
+  // ordering half of the coverage rule below would pass vacuously.
+  assert.ok(
+    queries.some((query) => query.orderBy.length > 0),
+    "no captured query orders by anything — the pushdown driver is not exercising the ordered reads"
+  );
 
   for (const query of queries) {
     if (!needsCompositeIndex(query)) {
@@ -351,18 +490,20 @@ test("no declared index is unused by the shipped queries", async () => {
   }
 });
 
-test("only the analytics and activity-log collections need composite indexes", async () => {
+test("exactly the six pushed-down collections need composite indexes", async () => {
   const queries = await captureRepositoryQueries();
   const collections = [...new Set(queries.filter(needsCompositeIndex).map((query) => query.collection))].sort();
 
-  // Stated explicitly rather than left implicit: every other repository's
-  // narrow structural client interface accepts `"=="` only, so its queries are
-  // all-equality and Firestore serves them by merging single-field indexes.
-  assert.deepEqual(collections, ["activity_logs", "analytics"]);
-  assert.deepEqual([...new Set(indexFile.indexes.map((index) => index.collectionGroup))].sort(), [
-    "activity_logs",
-    "analytics"
-  ]);
+  // Milestone 30 pushed ordering, pagination and counting into Firestore for
+  // eight list methods across these six collections, which is what turns an
+  // equality-only query into one needing a composite index. Every other
+  // repository still issues all-equality queries with no ordering, which
+  // Firestore serves by merging single-field indexes — `reports` and `ai_roles`
+  // deliberately among them.
+  const expected = ["activity_logs", "analytics", "conversations", "integrations", "messages", "notifications"];
+
+  assert.deepEqual(collections, expected);
+  assert.deepEqual([...new Set(indexFile.indexes.map((index) => index.collectionGroup))].sort(), expected);
 });
 
 test("the reports collection is served without any composite index", async () => {
@@ -406,13 +547,30 @@ test("the reports collection declares a Firestore TTL policy on expiresAt", () =
   assert.deepEqual(ttl[0]?.indexes, []);
 });
 
-test("the declared index set is exactly the nine the frozen query contracts require", () => {
-  // analytics: companyId + applicationId + a date range (1).
-  // activity_logs: companyId plus each subset of the three optional equality
-  // filters, each combined with the createdAt range (2^3 = 8).
-  assert.equal(indexFile.indexes.length, 9);
-  assert.equal(indexFile.indexes.filter((index) => index.collectionGroup === "analytics").length, 1);
-  assert.equal(indexFile.indexes.filter((index) => index.collectionGroup === "activity_logs").length, 8);
+test("the declared index set is exactly the sixteen the shipped query contracts require", () => {
+  // activity_logs (8): companyId plus each subset of the three optional equality
+  //   filters, each combined with the createdAt range — which is also the
+  //   ordering field, so Milestone 30 added none here.
+  // analytics (2): the Milestone 23 date-range index, plus the Milestone 30
+  //   companyId + date + createdAt listing index.
+  // conversations (1), messages (1), integrations (2), notifications (2):
+  //   Milestone 30's pushed-down listings.
+  const perCollection = Object.fromEntries(
+    [...new Set(indexFile.indexes.map((index) => index.collectionGroup))].map((collection) => [
+      collection,
+      indexFile.indexes.filter((index) => index.collectionGroup === collection).length
+    ])
+  );
+
+  assert.deepEqual(perCollection, {
+    activity_logs: 8,
+    analytics: 2,
+    conversations: 1,
+    integrations: 2,
+    messages: 1,
+    notifications: 2
+  });
+  assert.equal(indexFile.indexes.length, 16);
 });
 
 test("a document-id read is not a query and needs no index", async () => {
@@ -438,9 +596,14 @@ test("a document-id read is not a query and needs no index", async () => {
 test("only the analytics and activity-log repositories can issue a range filter at all", () => {
   // The type-level guarantee behind the assertion above: each repository
   // declares its own structural Firestore query interface, and only these two
-  // widen the operator beyond `"=="`. Widening another one is the change that
+  // widen the operator to a *range*. Widening another one is the change that
   // would introduce a new index requirement, so it must fail here until the
   // author extends the driver and the index file.
+  //
+  // `in` is deliberately not a range: Milestone 30's conversation listing uses
+  // it to exclude DELETED precisely because an inequality would have to be the
+  // first ordered field and would make the frozen lastMessageAt ordering
+  // unexpressible.
   const rangeCapable: string[] = [];
 
   for (const entry of readdirSync(repositoryRoot, { withFileTypes: true })) {
@@ -453,7 +616,9 @@ test("only the analytics and activity-log repositories can issue a range filter 
 
     assert.ok(declaration, `${entry.name} declares no structural where() signature`);
 
-    if (declaration[1].trim() !== '"=="') {
+    const operators = declaration[1].split("|").map((operator) => operator.trim());
+
+    if (operators.some((operator) => operator === '">="' || operator === '"<="')) {
       rangeCapable.push(entry.name);
     }
   }

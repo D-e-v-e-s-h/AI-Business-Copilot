@@ -5,7 +5,6 @@ import type {
   MessageOwner,
   MessageRepository
 } from "../../../modules/chat/message/domain/repository/message.repository.js";
-import { compareMessagesChronologically } from "../../../modules/chat/message/domain/services/message-order.service.js";
 
 const MESSAGES_COLLECTION = "messages";
 
@@ -23,8 +22,16 @@ export interface MessageFirestoreDocumentRef {
   get(): Promise<MessageFirestoreDocumentSnapshot>;
 }
 
+export interface MessageFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface MessageFirestoreQuery {
   where(field: string, op: "==", value: unknown): MessageFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): MessageFirestoreQuery;
+  offset(count: number): MessageFirestoreQuery;
+  limit(count: number): MessageFirestoreQuery;
+  count(): MessageFirestoreAggregateQuery;
   get(): Promise<MessageFirestoreQuerySnapshot>;
 }
 
@@ -69,40 +76,59 @@ export class FirestoreMessageRepository implements MessageRepository {
     return this.toEntity(data);
   }
 
+  /**
+   * Milestone 30. Chronological, ordered and paginated by Firestore.
+   *
+   * `messageId` still breaks ties: it is the document id, and Firestore appends
+   * `__name__` as an implicit final sort key in the direction of the last
+   * explicit `orderBy` — ascending here, which is exactly what
+   * `compareMessagesChronologically` did.
+   */
   public async listByConversation(
     owner: MessageOwner,
     conversationId: string,
     filter: ListMessagesFilter
   ): Promise<ListMessagesResult> {
-    const entities = await this.readConversation(owner, conversationId);
-    const total = entities.length;
-    const start = (filter.page - 1) * filter.limit;
+    const scoped = this.scopedQuery(owner, conversationId);
 
-    return { items: entities.slice(start, start + filter.limit), total };
+    const total = (await scoped.count().get()).data().count;
+    const snapshot = await scoped
+      .orderBy("createdAt", "asc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .get();
+
+    return { items: this.toEntities(snapshot), total };
   }
 
+  /**
+   * Milestone 30. The newest `limit` messages, fetched descending so Firestore
+   * returns only those documents, then reversed — conversation context must
+   * reach the model in the order it was said.
+   *
+   * Before this, the whole conversation was read to take its tail, which is the
+   * read that grew with every turn of a long chat.
+   */
   public async listRecentByConversation(owner: MessageOwner, conversationId: string, limit: number): Promise<Message[]> {
-    const entities = await this.readConversation(owner, conversationId);
+    const snapshot = await this.scopedQuery(owner, conversationId).orderBy("createdAt", "desc").limit(limit).get();
 
-    // The newest `limit`, still oldest-first: conversation context must reach
-    // the model in the order it was said.
-    return limit >= entities.length ? entities : entities.slice(entities.length - limit);
+    return this.toEntities(snapshot).reverse();
   }
 
-  /** All of a conversation's messages, ownership-scoped, in chronological order. */
-  private async readConversation(owner: MessageOwner, conversationId: string): Promise<Message[]> {
-    const snapshot = await this.firestoreClient
+  /** The ownership-scoped query every conversation read starts from. */
+  private scopedQuery(owner: MessageOwner, conversationId: string): MessageFirestoreQuery {
+    return this.firestoreClient
       .collection(MESSAGES_COLLECTION)
       .where("conversationId", "==", conversationId)
       .where("companyId", "==", owner.companyId)
-      .where("userId", "==", owner.userId)
-      .get();
+      .where("userId", "==", owner.userId);
+  }
 
+  private toEntities(snapshot: MessageFirestoreQuerySnapshot): Message[] {
     return snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
-      .map((data) => this.toEntity(data))
-      .sort(compareMessagesChronologically);
+      .map((data) => this.toEntity(data));
   }
 
   private toEntity(data: Record<string, unknown>): Message {

@@ -25,8 +25,16 @@ export interface IntegrationFirestoreDocumentRef {
   get(): Promise<IntegrationFirestoreDocumentSnapshot>;
 }
 
+export interface IntegrationFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface IntegrationFirestoreQuery {
   where(field: string, op: "==", value: unknown): IntegrationFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): IntegrationFirestoreQuery;
+  offset(count: number): IntegrationFirestoreQuery;
+  limit(count: number): IntegrationFirestoreQuery;
+  count(): IntegrationFirestoreAggregateQuery;
   get(): Promise<IntegrationFirestoreQuerySnapshot>;
 }
 
@@ -93,18 +101,20 @@ export class FirestoreIntegrationRepository implements IntegrationRepository {
       query = query.where("status", "==", filter.status);
     }
 
-    const snapshot = await query.get();
+    // Milestone 30. Newest first, ordered and paginated by Firestore.
+    const total = (await query.count().get()).data().count;
+    const snapshot = await query
+      .orderBy("createdAt", "desc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .get();
+
     const entities = snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
       .map((data) => this.toEntity(data));
 
-    entities.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-    const total = entities.length;
-    const start = (filter.page - 1) * filter.limit;
-
-    return { items: entities.slice(start, start + filter.limit), total };
+    return { items: entities, total };
   }
 
   /**

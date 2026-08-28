@@ -5,57 +5,64 @@ import type { Integration } from "../src/modules/integrations/domain/entities/in
 import type { CredentialsCipher } from "../src/infrastructure/crypto/credentials-cipher.js";
 import {
   FirestoreIntegrationRepository,
-  type IntegrationFirestoreClient,
-  type IntegrationFirestoreCollection,
-  type IntegrationFirestoreDocumentSnapshot
+  type IntegrationFirestoreClient
 } from "../src/infrastructure/firestore/repository/integration.repository.js";
+import { FakeFirestore } from "./helpers/firestore.js";
 
 const passthroughCipher: CredentialsCipher = {
   encrypt: (payload) => `encrypted(${JSON.stringify(payload)})`,
   decrypt: (payload) => JSON.parse(payload.replace(/^encrypted\(/, "").replace(/\)$/, "")) as Record<string, string>
 };
 
-class FakeCollection implements IntegrationFirestoreCollection {
-  public readonly docs = new Map<string, Record<string, unknown>>();
+/**
+ * Milestone 30. Delegates to the one shared Firestore fake rather than carrying
+ * a second hand-rolled model of ordering, pagination and counting — with a thin
+ * wrapper that keeps recording writes, which is what several tests below assert
+ * on.
+ */
+class FakeCollection {
+  private readonly store = new FakeFirestore();
 
-  public setCalls: Array<{ id: string; data: Record<string, unknown> }> = [];
+  public readonly setCalls: Array<{ id: string; data: Record<string, unknown> }> = [];
 
-  private filters: Array<{ field: string; value: unknown }> = [];
+  public seed(id: string, data: Record<string, unknown>): void {
+    this.store.seed("integrations", id, data);
+  }
 
-  public doc(id: string) {
+  public client(): IntegrationFirestoreClient {
+    const store = this.store;
+    const setCalls = this.setCalls;
+
     return {
-      set: async (data: Record<string, unknown>) => {
-        this.setCalls.push({ id, data });
-        this.docs.set(id, data);
-      },
-      get: async (): Promise<IntegrationFirestoreDocumentSnapshot> => {
-        const data = this.docs.get(id);
-        return { exists: data !== undefined, data: () => data };
+      collection: (name: string) => {
+        const collection = store.collection(name);
+
+        return {
+          doc: (id: string) => {
+            const ref = collection.doc(id);
+
+            return {
+              get: () => ref.get(),
+              set: async (data: Record<string, unknown>) => {
+                setCalls.push({ id, data });
+
+                await ref.set(data);
+              }
+            };
+          },
+          where: (field: string, op: "==", value: unknown) => collection.where(field, op, value),
+          orderBy: (field: string, direction: "asc" | "desc") => collection.orderBy(field, direction),
+          offset: (count: number) => collection.offset(count),
+          limit: (count: number) => collection.limit(count),
+          count: () => collection.count(),
+          get: () => collection.get()
+        };
       }
-    };
-  }
-
-  public where(field: string, _op: "==", value: unknown): IntegrationFirestoreCollection {
-    const next = new FakeCollection();
-    next.docs.clear();
-    for (const [id, data] of this.docs) {
-      next.docs.set(id, data);
-    }
-    next.filters = [...this.filters, { field, value }];
-    return next;
-  }
-
-  public async get() {
-    const docs = [...this.docs.values()].filter((data) =>
-      this.filters.every((filter) => data[filter.field] === filter.value)
-    );
-    return { docs: docs.map((data) => ({ exists: true, data: () => data })) };
+    } as unknown as IntegrationFirestoreClient;
   }
 }
 
-const fakeClient = (collection: FakeCollection): IntegrationFirestoreClient => ({
-  collection: () => collection
-});
+const fakeClient = (collection: FakeCollection): IntegrationFirestoreClient => collection.client();
 
 const sample: Integration = {
   integrationId: "int-1",

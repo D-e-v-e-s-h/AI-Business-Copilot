@@ -22,8 +22,16 @@ export interface ActivityLogFirestoreDocumentRef {
   get(): Promise<ActivityLogFirestoreDocumentSnapshot>;
 }
 
+export interface ActivityLogFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface ActivityLogFirestoreQuery {
   where(field: string, op: "==" | ">=" | "<=", value: unknown): ActivityLogFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): ActivityLogFirestoreQuery;
+  offset(count: number): ActivityLogFirestoreQuery;
+  limit(count: number): ActivityLogFirestoreQuery;
+  count(): ActivityLogFirestoreAggregateQuery;
   get(): Promise<ActivityLogFirestoreQuerySnapshot>;
 }
 
@@ -110,22 +118,29 @@ export class FirestoreActivityLogRepository implements ActivityLogRepository {
       query = query.where("createdAt", "<=", toTimestamp);
     }
 
-    const snapshot = await query.get();
-    const entities = snapshot.docs
+    // Milestone 30. The range and the ordering are both `createdAt`, so the
+    // eight Milestone 23 indexes serve this unchanged — scanned in reverse for
+    // the descending order, which also reverses the implicit `__name__` key and
+    // so supplies the `activityLogId` tie-break.
+    const total = (await query.count().get()).data().count;
+    const snapshot = await query
+      .orderBy("createdAt", "desc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .get();
+
+    const items = snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
       .map((data) => this.toEntity(data));
 
     // Newest first: an audit reader wants the most recent activity on page 1.
-    // `activityLogId` breaks ties deterministically, so pagination cannot show
-    // or skip the same document twice when timestamps collide — the same
-    // reasoning as Milestone 19's message ordering.
-    entities.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.activityLogId.localeCompare(a.activityLogId));
-
-    const total = entities.length;
-    const start = (filter.page - 1) * filter.limit;
-
-    return { items: entities.slice(start, start + filter.limit), total };
+    // `activityLogId` still breaks ties deterministically — it is the document
+    // id, and Firestore appends `__name__` as an implicit final sort key in the
+    // direction of the last explicit `orderBy`. Pagination therefore cannot
+    // show or skip the same document twice when timestamps collide, exactly as
+    // before, without the query naming the field.
+    return { items, total };
   }
 
   private toEntity(data: Record<string, unknown>): ActivityLog {

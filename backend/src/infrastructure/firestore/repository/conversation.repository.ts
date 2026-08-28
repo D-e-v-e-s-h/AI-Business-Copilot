@@ -1,5 +1,8 @@
 import type { Conversation } from "../../../modules/chat/conversation/domain/entities/conversation.entity.js";
-import { isReadableConversationStatus } from "../../../modules/chat/conversation/domain/entities/conversation.entity.js";
+import {
+  isReadableConversationStatus,
+  READABLE_CONVERSATION_STATUSES
+} from "../../../modules/chat/conversation/domain/entities/conversation.entity.js";
 import type {
   ConversationOwner,
   ConversationRepository,
@@ -23,8 +26,16 @@ export interface ConversationFirestoreDocumentRef {
   get(): Promise<ConversationFirestoreDocumentSnapshot>;
 }
 
+export interface ConversationFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface ConversationFirestoreQuery {
-  where(field: string, op: "==", value: unknown): ConversationFirestoreQuery;
+  where(field: string, op: "==" | "in", value: unknown): ConversationFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): ConversationFirestoreQuery;
+  offset(count: number): ConversationFirestoreQuery;
+  limit(count: number): ConversationFirestoreQuery;
+  count(): ConversationFirestoreAggregateQuery;
   get(): Promise<ConversationFirestoreQuerySnapshot>;
 }
 
@@ -73,32 +84,43 @@ export class FirestoreConversationRepository implements ConversationRepository {
     return isReadableConversationStatus(conversation.status) ? conversation : null;
   }
 
+  /**
+   * Milestone 30. The soft-delete exclusion is now a Firestore `in` filter
+   * rather than an in-memory one.
+   *
+   * `in` and not `!=`: an inequality on `status` would force `status` to be the
+   * first `orderBy`, which makes the frozen "sorted using lastMessageAt"
+   * ordering unexpressible. `in` is an equality-class filter, so it composes
+   * with the ordering and sits in the index ahead of it.
+   *
+   * The tie-break is `conversationId` **ascending** after `lastMessageAt`
+   * descending (decision D5) — the one mixed-direction ordering in the
+   * codebase, which is why it is named explicitly here and declared explicitly
+   * in `firestore.indexes.json` rather than riding on the implicit `__name__`
+   * key, whose direction would follow `lastMessageAt`.
+   */
   public async listByOwner(owner: ConversationOwner, filter: ListConversationsFilter): Promise<ListConversationsResult> {
-    const snapshot = await this.firestoreClient
+    const scoped = this.firestoreClient
       .collection(CONVERSATIONS_COLLECTION)
       .where("companyId", "==", owner.companyId)
       .where("userId", "==", owner.userId)
       .where("applicationId", "==", filter.applicationId)
+      .where("status", "in", READABLE_CONVERSATION_STATUSES);
+
+    const total = (await scoped.count().get()).data().count;
+    const snapshot = await scoped
+      .orderBy("lastMessageAt", "desc")
+      .orderBy("conversationId", "asc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
       .get();
 
     const entities = snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
-      .map((data) => this.toEntity(data))
-      .filter((conversation) => isReadableConversationStatus(conversation.status));
+      .map((data) => this.toEntity(data));
 
-    // Excalidraw: "Conversations are sorted using lastMessageAt" — most recent
-    // activity first, matching the file's own pagination example
-    // (`sortBy=updatedAt&sortOrder=desc`). conversationId breaks ties so a page
-    // boundary is stable.
-    entities.sort(
-      (a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || a.conversationId.localeCompare(b.conversationId)
-    );
-
-    const total = entities.length;
-    const start = (filter.page - 1) * filter.limit;
-
-    return { items: entities.slice(start, start + filter.limit), total };
+    return { items: entities, total };
   }
 
   private toEntity(data: Record<string, unknown>): Conversation {

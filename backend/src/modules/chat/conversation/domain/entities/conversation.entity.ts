@@ -23,6 +23,14 @@ export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
 export const isReadableConversationStatus = (status: ConversationStatus): boolean => status !== "DELETED";
 
 /**
+ * The readable statuses as a list, for the Firestore `in` filter the Milestone
+ * 30 conversation listing uses. Derived from the predicate above rather than
+ * written out again, so the query and the rule cannot drift apart.
+ */
+export const READABLE_CONVERSATION_STATUSES: readonly ConversationStatus[] =
+  CONVERSATION_STATUSES.filter(isReadableConversationStatus);
+
+/**
  * Whether a new message may be added to a conversation.
  *
  * Stricter than `isReadableConversationStatus`: an ARCHIVED conversation stays

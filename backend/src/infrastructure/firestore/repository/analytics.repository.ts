@@ -22,8 +22,16 @@ export interface AnalyticsFirestoreDocumentRef {
   get(): Promise<AnalyticsFirestoreDocumentSnapshot>;
 }
 
+export interface AnalyticsFirestoreAggregateQuery {
+  get(): Promise<{ data(): { count: number } }>;
+}
+
 export interface AnalyticsFirestoreQuery {
   where(field: string, op: "==" | ">=" | "<=", value: unknown): AnalyticsFirestoreQuery;
+  orderBy(field: string, direction: "asc" | "desc"): AnalyticsFirestoreQuery;
+  offset(count: number): AnalyticsFirestoreQuery;
+  limit(count: number): AnalyticsFirestoreQuery;
+  count(): AnalyticsFirestoreAggregateQuery;
   get(): Promise<AnalyticsFirestoreQuerySnapshot>;
 }
 
@@ -38,9 +46,9 @@ export interface AnalyticsFirestoreClient {
 /**
  * Firestore-backed AnalyticsRepository. `save` persists the snapshot produced by
  * the Reports pipeline's "Store Analytics" step; the reads are unchanged from
- * Milestone 13. Pagination/sorting/date-range filtering for listByCompany is
- * done in memory, matching FirestoreIntegrationRepository's established pattern
- * for the expected (small) number of documents per company.
+ * Milestone 13, with ordering, pagination and counting pushed into Firestore
+ * by Milestone 30 — this repository no longer reads a company's whole analytics
+ * history to answer for one page of it.
  *
  * `listByApplication` combines equality filters with a range on `date`, which
  * Firestore cannot serve without a composite index — it is declared in
@@ -87,19 +95,33 @@ export class FirestoreAnalyticsRepository implements AnalyticsRepository {
     return this.toEntity(data);
   }
 
+  /**
+   * Milestone 30. `companyId` equality only — the frozen `?page=&limit=`
+   * contract defines no other filter for this row — with ordering, pagination
+   * and the count pushed into Firestore.
+   *
+   * `date` descending then `createdAt` descending is the Milestone 13 ordering
+   * unchanged. The implicit `__name__` key Firestore appends carries the same
+   * direction, so ties break deterministically on `analyticsId` without the
+   * query naming it.
+   */
   public async listByCompany(companyId: string, filter: ListAnalyticsFilter): Promise<ListAnalyticsResult> {
-    const snapshot = await this.firestoreClient.collection(ANALYTICS_COLLECTION).where("companyId", "==", companyId).get();
-    const entities = snapshot.docs
+    const scoped = this.firestoreClient.collection(ANALYTICS_COLLECTION).where("companyId", "==", companyId);
+
+    const total = (await scoped.count().get()).data().count;
+    const snapshot = await scoped
+      .orderBy("date", "desc")
+      .orderBy("createdAt", "desc")
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
+      .get();
+
+    const items = snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
       .map((data) => this.toEntity(data));
 
-    entities.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-
-    const total = entities.length;
-    const start = (filter.page - 1) * filter.limit;
-
-    return { items: entities.slice(start, start + filter.limit), total };
+    return { items, total };
   }
 
   public async listByApplication(
@@ -120,15 +142,19 @@ export class FirestoreAnalyticsRepository implements AnalyticsRepository {
       query = query.where("date", "<=", filter.to);
     }
 
-    const snapshot = await query.get();
-    const entities = snapshot.docs
+    // Milestone 30. The range and the ordering are the same field, so this
+    // needs no new index: the Milestone 23 `companyId + applicationId + date`
+    // index serves it, scanned in reverse for the descending order.
+    //
+    // There is deliberately no `offset` or `count()` here. The frozen contract
+    // for this row is `?from=&to=&limit=` — it returns an array, not a page,
+    // and has no `total`.
+    const snapshot = await query.orderBy("date", "desc").limit(filter.limit).get();
+
+    return snapshot.docs
       .map((doc) => doc.data())
       .filter((data): data is Record<string, unknown> => Boolean(data))
       .map((data) => this.toEntity(data));
-
-    entities.sort((a, b) => b.date.localeCompare(a.date));
-
-    return entities.slice(0, filter.limit);
   }
 
   private toEntity(data: Record<string, unknown>): Analytics {

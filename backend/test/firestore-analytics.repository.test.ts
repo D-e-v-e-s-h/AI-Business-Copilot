@@ -4,54 +4,31 @@ import test from "node:test";
 import type { Analytics } from "../src/modules/analytics/domain/entities/analytics.entity.js";
 import {
   FirestoreAnalyticsRepository,
-  type AnalyticsFirestoreClient,
-  type AnalyticsFirestoreCollection,
-  type AnalyticsFirestoreDocumentSnapshot
+  type AnalyticsFirestoreClient
 } from "../src/infrastructure/firestore/repository/analytics.repository.js";
+import { FakeFirestore } from "./helpers/firestore.js";
 
-class FakeCollection implements AnalyticsFirestoreCollection {
-  public readonly docs = new Map<string, Record<string, unknown>>();
-
-  private filters: Array<{ field: string; op: "==" | ">=" | "<="; value: unknown }> = [];
+/**
+ * Milestone 30. This suite used to carry its own miniature Firestore, which
+ * modelled `where` and nothing else. Now that the repository asks Firestore to
+ * order, offset, limit and count, a second hand-rolled model would be a second
+ * place for the model to be wrong — so it delegates to the one shared fake that
+ * the integration tests already drive, and keeps only the seeding shape this
+ * file's tests are written against.
+ */
+class FakeCollection {
+  private readonly store = new FakeFirestore();
 
   public seed(id: string, data: Record<string, unknown>): void {
-    this.docs.set(id, data);
+    this.store.seed("analytics", id, data);
   }
 
-  public doc(id: string) {
-    return {
-      get: async (): Promise<AnalyticsFirestoreDocumentSnapshot> => {
-        const data = this.docs.get(id);
-        return { exists: data !== undefined, data: () => data };
-      }
-    };
-  }
-
-  public where(field: string, op: "==" | ">=" | "<=", value: unknown): AnalyticsFirestoreCollection {
-    const next = new FakeCollection();
-    for (const [id, data] of this.docs) {
-      next.docs.set(id, data);
-    }
-    next.filters = [...this.filters, { field, op, value }];
-    return next;
-  }
-
-  public async get() {
-    const docs = [...this.docs.values()].filter((data) =>
-      this.filters.every((filter) => {
-        const actual = data[filter.field];
-        if (filter.op === "==") return actual === filter.value;
-        if (filter.op === ">=") return (actual as string) >= (filter.value as string);
-        return (actual as string) <= (filter.value as string);
-      })
-    );
-    return { docs: docs.map((data) => ({ exists: true, data: () => data })) };
+  public client(): AnalyticsFirestoreClient {
+    return this.store as unknown as AnalyticsFirestoreClient;
   }
 }
 
-const fakeClient = (collection: FakeCollection): AnalyticsFirestoreClient => ({
-  collection: () => collection
-});
+const fakeClient = (collection: FakeCollection): AnalyticsFirestoreClient => collection.client();
 
 const sample: Analytics = {
   analyticsId: "ana-1",
