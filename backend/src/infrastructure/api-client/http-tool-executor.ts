@@ -11,24 +11,28 @@ import {
   type ToolHttpRequest
 } from "../../modules/ai/tools/domain/services/tool-request-builder.service.js";
 import { isExecutableAuthenticationType } from "../../modules/integrations/domain/services/integration-authentication.service.js";
+import {
+  isOutboundPolicyFailure,
+  OutboundRequestError,
+  safeHttpsRequest,
+  type SafeHttpsRequester
+} from "./safe-http-client.js";
 
 type AttemptOutcome =
   | { kind: "response"; statusCode: number; ok: boolean; data: unknown }
-  | { kind: "transport"; message: string };
+  | { kind: "transport"; message: string }
+  /** A destination the policy refuses. Never retried — it cannot become allowed. */
+  | { kind: "refused"; message: string };
 
 /**
  * Reads the Main Application's response body. JSON is parsed; anything else is
  * kept as trimmed text, so a non-JSON API still yields usable data for the
  * OpenAI response-generation step rather than failing the whole call.
  */
-const readBody = async (response: Response): Promise<unknown> => {
-  const raw = await response.text();
-
+const readBody = (raw: string, contentType: string): unknown => {
   if (raw.trim().length === 0) {
     return null;
   }
-
-  const contentType = response.headers.get("content-type") ?? "";
 
   if (contentType.includes("json")) {
     try {
@@ -41,23 +45,38 @@ const readBody = async (response: Response): Promise<unknown> => {
   return raw.trim();
 };
 
-const attempt = async (request: ToolHttpRequest): Promise<AttemptOutcome> => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TOOL_EXECUTION_TIMEOUT_MS);
-
+const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester): Promise<AttemptOutcome> => {
   try {
-    const response = await fetch(request.url, {
+    // Milestone 31. The customer's `baseApiUrl` reaches the network only here,
+    // and only through the guarded client — this response body is fed into an
+    // OpenAI prompt and into scheduled report sections, so an unconstrained
+    // destination is an exfiltration path and not merely a probe.
+    const response = await requester({
+      url: request.url,
       method: request.method,
       headers: request.headers,
-      body: request.body ?? undefined,
-      signal: controller.signal
+      body: request.body,
+      timeoutMs: TOOL_EXECUTION_TIMEOUT_MS,
+      label: "tool-execution"
     });
 
-    return { kind: "response", statusCode: response.status, ok: response.ok, data: await readBody(response) };
+    return {
+      kind: "response",
+      statusCode: response.status,
+      ok: response.status >= 200 && response.status < 300,
+      data: readBody(response.body, response.contentType)
+    };
   } catch (error) {
-    return { kind: "transport", message: error instanceof Error ? error.message : "The request could not be completed." };
-  } finally {
-    clearTimeout(timeout);
+    if (isOutboundPolicyFailure(error)) {
+      return { kind: "refused", message: (error as OutboundRequestError).message };
+    }
+
+    // Stable text only: this reaches the workflow, and from there the user.
+    return {
+      kind: "transport",
+      message:
+        error instanceof OutboundRequestError ? error.message : "The application API could not be reached."
+    };
   }
 };
 
@@ -76,6 +95,8 @@ const attempt = async (request: ToolHttpRequest): Promise<AttemptOutcome> => {
  * calling workflow can still answer the user.
  */
 export class HttpToolExecutor implements ToolExecutorPort {
+  public constructor(private readonly requester: SafeHttpsRequester = safeHttpsRequest) {}
+
   public async execute(request: ToolExecutionRequest): Promise<ToolExecutionResult> {
     // Fails closed here as well as in ExecuteToolUseCase: this port is meant to
     // be reused (the future Reports module), and `buildAuthenticationHeaders`
@@ -106,11 +127,17 @@ export class HttpToolExecutor implements ToolExecutorPort {
     let attempts = 0;
 
     for (;;) {
-      const outcome = await attempt(httpRequest);
+      const outcome = await attempt(httpRequest, this.requester);
       attempts += 1;
 
       if (outcome.kind === "response" && outcome.ok) {
         return { success: true, statusCode: outcome.statusCode, data: outcome.data, attempts };
+      }
+
+      // A refused destination is final. Retrying it would spend the Chapter 8
+      // budget on a request that can never be permitted.
+      if (outcome.kind === "refused") {
+        return { success: false, statusCode: null, message: outcome.message, attempts };
       }
 
       const statusCode = outcome.kind === "response" ? outcome.statusCode : null;

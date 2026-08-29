@@ -51,6 +51,7 @@ import { anIntegration, aTool, createToken, testEncryptionKey, testJwtSecret } f
 import { FakeFirestore } from "./helpers/firestore.js";
 import { CustomerApi, request } from "./helpers/http.js";
 import { FakeRedis } from "./helpers/redis.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 /**
  * Milestone 19 — conversation and message persistence across every real module
@@ -118,7 +119,7 @@ const buildChatApp = async (harness: Harness = {}) => {
 
   const getIntegration = new GetIntegrationUseCase(integrationRepository);
   const languageModel = scriptedLanguageModel(harness.languageModel);
-  const executeTool = new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor());
+  const executeTool = new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor(loopbackRequester));
   const workflow = new LangGraphAiWorkflow(languageModel, new SearchToolsUseCase(toolRegistry), executeTool);
 
   const conversationRepository = new FirestoreConversationRepository(firestore);

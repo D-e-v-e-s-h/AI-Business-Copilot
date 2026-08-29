@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import test from "node:test";
 
 import { HttpSwaggerFetcher } from "../src/infrastructure/api-client/http-swagger-fetcher.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 const withTestServer = async (
   handler: (request: IncomingMessage, response: ServerResponse) => void,
@@ -33,7 +34,7 @@ test("downloads and parses a valid JSON Swagger/OpenAPI document", async () => {
       response.end(JSON.stringify(document));
     },
     async (baseUrl) => {
-      const fetcher = new HttpSwaggerFetcher();
+      const fetcher = new HttpSwaggerFetcher(loopbackRequester);
       const result = await fetcher.fetch(baseUrl);
 
       assert.deepEqual(result, document);
@@ -48,7 +49,7 @@ test("throws when the server returns a non-2xx status", async () => {
       response.end("Not Found");
     },
     async (baseUrl) => {
-      const fetcher = new HttpSwaggerFetcher();
+      const fetcher = new HttpSwaggerFetcher(loopbackRequester);
 
       await assert.rejects(() => fetcher.fetch(baseUrl), /HTTP 404/);
     }
@@ -62,7 +63,7 @@ test("throws a clear error when the response body is not valid JSON", async () =
       response.end("<html>not json</html>");
     },
     async (baseUrl) => {
-      const fetcher = new HttpSwaggerFetcher();
+      const fetcher = new HttpSwaggerFetcher(loopbackRequester);
 
       await assert.rejects(() => fetcher.fetch(baseUrl), /not valid JSON/);
     }
@@ -70,7 +71,7 @@ test("throws a clear error when the response body is not valid JSON", async () =
 });
 
 test("throws when the target is unreachable", async () => {
-  const fetcher = new HttpSwaggerFetcher();
+  const fetcher = new HttpSwaggerFetcher(loopbackRequester);
 
   await assert.rejects(() => fetcher.fetch("http://127.0.0.1:1"));
 });

@@ -32,6 +32,7 @@ import { anIntegration, aTool, createToken, testEncryptionKey, testJwtSecret } f
 import { FakeFirestore } from "./helpers/firestore.js";
 import { CustomerApi, request, type CustomerApiHandler } from "./helpers/http.js";
 import { FakeRedis } from "./helpers/redis.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 /**
  * Milestone 17 — Chat flow across every real module boundary:
@@ -135,7 +136,7 @@ const buildChatApp = async (harness: Harness = {}) => {
 
   // Real M14 execution and real M11 workflow, wired exactly as the composition
   // root wires them.
-  const executeTool = new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor());
+  const executeTool = new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor(loopbackRequester));
   const workflow = new LangGraphAiWorkflow(languageModel, new SearchToolsUseCase(toolRegistry), executeTool);
 
   // Real M19 persistence over the same in-memory Firestore the integrations

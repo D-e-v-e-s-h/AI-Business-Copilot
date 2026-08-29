@@ -23,6 +23,7 @@ import { FakeFirestore } from "./helpers/firestore.js";
 import { CustomerApi } from "./helpers/http.js";
 import { FakeRedis } from "./helpers/redis.js";
 import { buildReportStack } from "./helpers/report-stack.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 /**
  * Milestone 20 — proof that the six approved triggers actually emit activity
@@ -199,7 +200,7 @@ test("Tools Generated records the tool count against the real Swagger pipeline",
 
     const result = await new GenerateToolsUseCase(
       harness.integrations,
-      new HttpSwaggerFetcher(),
+      new HttpSwaggerFetcher(loopbackRequester),
       new RedisToolCacheRepository(new FakeRedis()),
       harness.logger
     ).execute("company-1", created.integrationId, "usr_001");

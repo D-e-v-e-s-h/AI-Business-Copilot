@@ -4,6 +4,7 @@ import type {
   ConnectionTestTarget
 } from "../../modules/integrations/domain/repository/connection-tester.js";
 import { buildAuthenticationHeaders } from "../../modules/integrations/domain/services/integration-authentication.service.js";
+import { OutboundRequestError, safeHttpsRequest, type SafeHttpsRequester } from "./safe-http-client.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
@@ -18,15 +19,20 @@ const buildAuthHeaders = (target: ConnectionTestTarget): Record<string, string> 
   buildAuthenticationHeaders(target.authenticationType, target.credentials);
 
 export class HttpConnectionTester implements ConnectionTester {
-  public async test(target: ConnectionTestTarget): Promise<ConnectionTestResult> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  public constructor(private readonly requester: SafeHttpsRequester = safeHttpsRequest) {}
 
+  public async test(target: ConnectionTestTarget): Promise<ConnectionTestResult> {
     try {
-      const response = await fetch(target.baseApiUrl, {
+      // Milestone 31. Through the guarded client: this endpoint's entire purpose
+      // is to report whether a URL is reachable, which is precisely what makes
+      // it the sharpest SSRF oracle in the codebase if the destination is not
+      // constrained and the failure text is not stable.
+      const response = await this.requester({
+        url: target.baseApiUrl,
         method: "GET",
         headers: buildAuthHeaders(target),
-        signal: controller.signal
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        label: "connection-test"
       });
 
       if (response.status === 401 || response.status === 403) {
@@ -47,12 +53,15 @@ export class HttpConnectionTester implements ConnectionTester {
 
       return { success: true, statusCode: response.status, message: "Connection verified successfully." };
     } catch (error) {
+      // Locked decision D5: only the stable policy/unreachable text ever leaves
+      // this method. `OutboundRequestError.message` is already one of those; an
+      // unexpected error is collapsed into the same generic sentence rather than
+      // reporting what the Copilot found at the address.
       return {
         success: false,
-        message: error instanceof Error ? error.message : "Failed to reach the target application."
+        message:
+          error instanceof OutboundRequestError ? error.message : "The target application could not be reached."
       };
-    } finally {
-      clearTimeout(timeout);
     }
   }
 }

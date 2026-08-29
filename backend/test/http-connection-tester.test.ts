@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import test from "node:test";
 
 import { HttpConnectionTester } from "../src/infrastructure/api-client/http-connection-tester.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 const withTestServer = async (
   handler: (request: IncomingMessage, response: ServerResponse) => void,
@@ -31,7 +32,7 @@ test("reports success and echoes the status code for a healthy target", async ()
       response.end("ok");
     },
     async (baseUrl) => {
-      const tester = new HttpConnectionTester();
+      const tester = new HttpConnectionTester(loopbackRequester);
       const result = await tester.test({ baseApiUrl: baseUrl, authenticationType: "NONE", credentials: null });
 
       assert.equal(result.success, true);
@@ -50,7 +51,7 @@ test("sends a Bearer Authorization header for BEARER credentials", async () => {
       response.end();
     },
     async (baseUrl) => {
-      const tester = new HttpConnectionTester();
+      const tester = new HttpConnectionTester(loopbackRequester);
       await tester.test({
         baseApiUrl: baseUrl,
         authenticationType: "BEARER",
@@ -72,7 +73,7 @@ test("sends the configured header for API_KEY credentials", async () => {
       response.end();
     },
     async (baseUrl) => {
-      const tester = new HttpConnectionTester();
+      const tester = new HttpConnectionTester(loopbackRequester);
       await tester.test({
         baseApiUrl: baseUrl,
         authenticationType: "API_KEY",
@@ -91,7 +92,7 @@ test("reports failure with statusCode when the target rejects credentials (401)"
       response.end();
     },
     async (baseUrl) => {
-      const tester = new HttpConnectionTester();
+      const tester = new HttpConnectionTester(loopbackRequester);
       const result = await tester.test({ baseApiUrl: baseUrl, authenticationType: "NONE", credentials: null });
 
       assert.equal(result.success, false);
@@ -107,7 +108,7 @@ test("reports failure with statusCode when the target returns a server error (50
       response.end();
     },
     async (baseUrl) => {
-      const tester = new HttpConnectionTester();
+      const tester = new HttpConnectionTester(loopbackRequester);
       const result = await tester.test({ baseApiUrl: baseUrl, authenticationType: "NONE", credentials: null });
 
       assert.equal(result.success, false);
@@ -117,7 +118,7 @@ test("reports failure with statusCode when the target returns a server error (50
 });
 
 test("reports failure without a statusCode when the target is unreachable", async () => {
-  const tester = new HttpConnectionTester();
+  const tester = new HttpConnectionTester(loopbackRequester);
 
   const result = await tester.test({
     baseApiUrl: "http://127.0.0.1:1",

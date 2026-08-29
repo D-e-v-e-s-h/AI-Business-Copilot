@@ -29,6 +29,7 @@ import { FakeFirestore } from "./firestore.js";
 import { createReportStore } from "./report-storage.js";
 import { CustomerApi, type ReceivedRequest } from "./http.js";
 import { FakeRedis } from "./redis.js";
+import { loopbackRequester } from "./loopback-requester.js";
 
 /**
  * The real Milestone 15 report-generation stack, wired exactly as
@@ -183,7 +184,7 @@ export const buildReportStack = async (harness: ReportStackHarness = {}) => {
   const generateReport = new GenerateReportUseCase(
     getReportSettings,
     new GetToolByIdUseCase(toolRegistry),
-    new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor()),
+    new ExecuteToolUseCase(toolRegistry, getIntegration, new HttpToolExecutor(loopbackRequester)),
     new ChartJsChartRenderer(),
     narrator,
     new PdfKitReportRenderer(),

@@ -7,6 +7,7 @@ import { HttpToolExecutor } from "../src/infrastructure/api-client/http-tool-exe
 import { MAX_TOOL_EXECUTION_RETRIES } from "../src/modules/ai/tools/domain/constants/tool-execution.constants.js";
 import type { Tool } from "../src/modules/ai/tools/domain/entities/tool.entity.js";
 import type { ToolExecutionTarget } from "../src/modules/ai/tools/domain/ports/tool-executor.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 const withTestServer = async (
   handler: (request: IncomingMessage, response: ServerResponse) => void,
@@ -56,7 +57,7 @@ test("executes the tool and returns the parsed JSON body on success", async () =
       response.end(JSON.stringify({ items: [{ sku: "ABC" }] }));
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+      const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
       assert.equal(result.success, true);
       assert.equal(result.statusCode, 200);
@@ -98,7 +99,7 @@ test("sends path, query, and body values built from the extracted parameters", a
       });
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({
+      const result = await new HttpToolExecutor(loopbackRequester).execute({
         tool: postTool,
         parameters: { sku: "ABC-123", notify: true, body: { quantity: 10 } },
         target: targetFor(baseUrl)
@@ -123,7 +124,7 @@ test("stops immediately on a 404 without retrying (Chapter 8 stopping status)", 
       response.end();
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+      const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
       assert.equal(result.success, false);
       assert.equal(result.statusCode, 404);
@@ -145,7 +146,7 @@ for (const statusCode of [400, 401, 403]) {
         response.end();
       },
       async (baseUrl) => {
-        const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+        const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
         assert.equal(result.success, false);
         assert.equal(result.statusCode, statusCode);
@@ -173,7 +174,7 @@ test("retries a 503 and succeeds on a later attempt", async () => {
       response.end(JSON.stringify({ recovered: true }));
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+      const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
       assert.equal(result.success, true);
       assert.equal(result.attempts, 3);
@@ -194,7 +195,7 @@ test("gives up after MAX_RETRIES retries on a persistently retryable status", as
       response.end();
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+      const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
       assert.equal(result.success, false);
       assert.equal(result.statusCode, 429);
@@ -206,7 +207,7 @@ test("gives up after MAX_RETRIES retries on a persistently retryable status", as
 });
 
 test("returns a failure without a status code when the application is unreachable", async () => {
-  const result = await new HttpToolExecutor().execute({
+  const result = await new HttpToolExecutor(loopbackRequester).execute({
     tool,
     parameters: {},
     target: { baseApiUrl: "http://127.0.0.1:1", authenticationType: "NONE", credentials: null }
@@ -224,7 +225,7 @@ test("keeps a non-JSON response body as text instead of failing the call", async
       response.end("42 items");
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({ tool, parameters: {}, target: targetFor(baseUrl) });
+      const result = await new HttpToolExecutor(loopbackRequester).execute({ tool, parameters: {}, target: targetFor(baseUrl) });
 
       assert.equal(result.success, true);
       assert.equal(result.success ? result.data : null, "42 items");
@@ -247,7 +248,7 @@ test("the Main Application receives only the Integration's Authorization credent
       response.end(JSON.stringify({ ok: true }));
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({
+      const result = await new HttpToolExecutor(loopbackRequester).execute({
         tool: headerTool,
         parameters: { authorization: "Bearer attacker-token" },
         target: targetFor(baseUrl)
@@ -271,7 +272,7 @@ test("refuses an OAUTH2 target without making any HTTP request", async () => {
       response.end();
     },
     async (baseUrl) => {
-      const result = await new HttpToolExecutor().execute({
+      const result = await new HttpToolExecutor(loopbackRequester).execute({
         tool,
         parameters: {},
         target: {
@@ -298,7 +299,7 @@ test("returns a failure — never a request — when a required path parameter i
     parameters: [{ name: "sku", in: "path", required: true, type: "string" }]
   };
 
-  const result = await new HttpToolExecutor().execute({
+  const result = await new HttpToolExecutor(loopbackRequester).execute({
     tool: pathTool,
     parameters: {},
     target: { baseApiUrl: "http://127.0.0.1:1", authenticationType: "NONE", credentials: null }

@@ -24,6 +24,7 @@ import { FakeFirestore } from "./helpers/firestore.js";
 import { anIntegration, testEncryptionKey } from "./helpers/fixtures.js";
 import { CustomerApi, type ReceivedRequest } from "./helpers/http.js";
 import { FakeRedis } from "./helpers/redis.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 /**
  * Milestone 18 end to end, with only the true outer edges stood in for:
@@ -79,7 +80,7 @@ const buildHarness = async (
   const firestore = new FakeFirestore();
   const redis = new FakeRedis();
   const repository = new FirestoreIntegrationRepository(firestore, new AesGcmCredentialsCipher(testEncryptionKey));
-  const pipeline = new SwaggerToolPipeline(new HttpSwaggerFetcher(), new RedisToolCacheRepository(redis));
+  const pipeline = new SwaggerToolPipeline(new HttpSwaggerFetcher(loopbackRequester), new RedisToolCacheRepository(redis));
 
   const swaggerSync = new SwaggerSyncUseCase(repository, pipeline);
   const runJob = new RunSwaggerSyncJobUseCase(swaggerSync);

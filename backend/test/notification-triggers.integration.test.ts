@@ -23,6 +23,7 @@ import { testEncryptionKey } from "./helpers/fixtures.js";
 import { FakeFirestore } from "./helpers/firestore.js";
 import { CustomerApi } from "./helpers/http.js";
 import { FakeRedis } from "./helpers/redis.js";
+import { loopbackRequester } from "./helpers/loopback-requester.js";
 
 /**
  * Milestone 21 — proof that the two approved triggers (decision D1) actually
@@ -177,7 +178,7 @@ test("Tools Generated notifies the acting user with the tool count, against the 
 
     const result = await new GenerateToolsUseCase(
       harness.integrations,
-      new HttpSwaggerFetcher(),
+      new HttpSwaggerFetcher(loopbackRequester),
       new RedisToolCacheRepository(new FakeRedis()),
       harness.activityLogger,
       harness.notifier
@@ -217,7 +218,7 @@ test("a failed generate-tools run produces no notification", async () => {
     await assert.rejects(() =>
       new GenerateToolsUseCase(
         harness.integrations,
-        new HttpSwaggerFetcher(),
+        new HttpSwaggerFetcher(loopbackRequester),
         new RedisToolCacheRepository(new FakeRedis()),
         harness.activityLogger,
         harness.notifier
