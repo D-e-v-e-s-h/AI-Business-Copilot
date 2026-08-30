@@ -1,3 +1,4 @@
+import { logger, toErrorMessage } from "../../../config/logger.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import type { GeneratedTool } from "../domain/entities/generated-tool.entity.js";
@@ -81,6 +82,59 @@ export class SwaggerToolPipeline {
     await this.toolVectorIndexer?.index(applicationId, tools);
 
     return tools;
+  }
+
+  /**
+   * Whether the application's generated tool set is still present in Redis —
+   * Milestone 32, the "Refresh Redis Tool Cache" action the Excalidraw's
+   * background-job table has named since the beginning.
+   *
+   * Three answers, and the difference between them is the whole point:
+   *
+   *  - `true` — the key exists. **An empty array counts.** A valid OpenAPI 3.x
+   *    document with no operations legitimately generates zero tools (`paths`
+   *    defaults to `{}` in `openapi-document.service.ts`, and
+   *    `GenerateToolsUseCase` is tested for exactly that outcome), which stores
+   *    `[]` under a key that is very much there. Reading emptiness as loss
+   *    would put every such integration into a permanent
+   *    re-download-and-regenerate loop, once every sync cycle, forever.
+   *  - `false` — the key is absent, and nothing else can produce that. The
+   *    write is a single atomic `SET` of one JSON string, so there is no
+   *    partially-written state, and no code path deletes it. Absence therefore
+   *    means the cache lost it: eviction, a flush, or a Redis restarted without
+   *    persistence.
+   *  - `null` — the lookup itself failed, which is *unknown*, not missing.
+   *    Milestone 24 already drew this distinction for the vector half ("Redis
+   *    was unreachable — re-indexing would not fix that, so no backfill"), and
+   *    it holds twice over here: a regeneration triggered by an unreachable
+   *    Redis would try to write the rebuilt set into that same unreachable
+   *    Redis, and would then be marked FAILED for it.
+   *
+   * `ToolCacheRepository.getTools()` has existed since Milestone 9 and had no
+   * caller until now. Its `GeneratedTool[] | null` return type already draws
+   * precisely the present/absent distinction this needs, which is why the
+   * recovery costs no new port, method, repository or key. Deliberately *not*
+   * expressed over `ToolRegistryRepository.listByApplication()`, the other
+   * reader of the same key: that one collapses `null` into `[]`, so it cannot
+   * tell a lost registry from an empty one.
+   *
+   * The Redis failure is logged here rather than raised, because this is where
+   * the reason is: the caller only needs to know that it could not find out.
+   * Identifiers and `error.message` only, per the Milestone 28 rule — the same
+   * shape `ToolVectorSearch` logs.
+   */
+  public async hasStoredTools(applicationId: string): Promise<boolean | null> {
+    try {
+      return (await this.toolCacheRepository.getTools(applicationId)) !== null;
+    } catch (error) {
+      logger.error("Tool registry lookup failed.", {
+        action: "check stored tools",
+        applicationId,
+        errorMessage: toErrorMessage(error)
+      });
+
+      return null;
+    }
   }
 
   private async download(swaggerUrl: string): Promise<unknown> {

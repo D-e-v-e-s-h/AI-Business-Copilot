@@ -12,8 +12,21 @@ export class FakeRedis implements ToolRegistryRedisClient {
 
   public readonly reads: string[] = [];
 
+  /**
+   * Opt-in read failure, off by default. Milestone 32 turns a *missing* tool
+   * registry into a regeneration but must leave an *unreachable* Redis alone,
+   * and the two are only distinguishable if a test can make a read reject
+   * rather than answer `null`. Set it to the message ioredis would carry, run
+   * the scenario, then set it back.
+   */
+  public failReads: string | null = null;
+
   public async get(key: string): Promise<string | null> {
     this.reads.push(key);
+
+    if (this.failReads !== null) {
+      throw new Error(this.failReads);
+    }
 
     return this.store.get(key) ?? null;
   }

@@ -1,3 +1,4 @@
+import { logger } from "../../../config/logger.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import { ERROR_CODES } from "../../../shared/errors/error-codes.js";
 import { SYSTEM_ACTOR_USER_ID } from "../../activity-logs/domain/entities/activity-log.entity.js";
@@ -8,13 +9,13 @@ import { isSyncableIntegrationStatus, type Integration } from "../domain/entitie
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
 import type { LoadedSwaggerDocument, SwaggerToolPipeline } from "./swagger-tool-pipeline.js";
 
-export type SwaggerSyncStatus = "UNCHANGED" | "REGENERATED" | "SKIPPED";
+export type SwaggerSyncStatus = "UNCHANGED" | "REGENERATED" | "RESTORED" | "SKIPPED";
 
 export type SwaggerSyncResult = {
   status: SwaggerSyncStatus;
   companyId: string;
   integrationId: string;
-  /** Tools in the regenerated set; null unless the status is REGENERATED. */
+  /** Tools in the generated set; null unless the status is REGENERATED or RESTORED. */
   toolCount: number | null;
 };
 
@@ -24,16 +25,26 @@ export type SwaggerSyncResult = {
  *
  *   Download Swagger/OpenAPI → Validate Swagger → Generate Swagger Hash
  *     → Compare with Stored Hash
- *         ├── Hash Same    → Update lastSyncedAt → Stop
+ *         ├── Hash Same    → Tools present in Redis?
+ *         │                    ├── Yes → Update lastSyncedAt → Stop
+ *         │                    └── No  → Generate LangGraph Tools
+ *         │                            → Store Tools (Redis)
+ *         │                            → Update lastSyncedAt → Stop
  *         └── Hash Changed → Generate LangGraph Tools → Store Tools (Redis)
  *                          → Update Swagger Hash → Update lastSyncedAt
+ *
+ * The registry check on the Hash Same branch is Milestone 32, and is the
+ * "Refresh Redis Tool Cache" row of the Excalidraw's background-job table.
  *
  * The document is downloaded exactly once: `SwaggerToolPipeline.load()` returns
  * both the parsed document and its hash, so the comparison happens after the
  * download and regeneration reuses the document already in hand.
  *
  * Frozen rule 12/13 live here: tools are regenerated only when the hash
- * actually differs, never merely because a sync ran or the server restarted.
+ * actually differs or when the generated set has been lost from the cache
+ * entirely — never merely because a sync ran or the server restarted. A
+ * restart leaves `tools:<applicationId>` exactly where it was (the key carries
+ * no TTL), so a restarted server still regenerates nothing.
  *
  * Milestone 25 closed the flow's two remaining deferred nodes. Both are on the
  * *Hash Changed* branch in the Excalidraw ("… → Update lastSyncedAt → Create
@@ -47,8 +58,10 @@ export type SwaggerSyncResult = {
  *    is emitted on the failure path rather than the success path, and only on
  *    the ACTIVE → FAILED transition (approved decision 9).
  *
- * The Hash Same branch stays exactly as drawn — "Update lastSyncedAt → Stop" —
- * with nothing logged and nothing announced, because nothing changed.
+ * The Hash Same branch announces nothing and logs nothing when the tool set is
+ * still there, because nothing changed. A recovery writes one operational
+ * warning and the same activity log a regeneration writes; it notifies nobody,
+ * because no row of the frozen trigger table covers it.
  */
 export class SwaggerSyncUseCase {
   public constructor(
@@ -81,8 +94,38 @@ export class SwaggerSyncUseCase {
     // outcome is an initial synchronization, not a "no change" no-op.
     const unchanged = integration.swaggerHash !== null && integration.swaggerHash === loaded.swaggerHash;
 
-    if (unchanged) {
-      // Hash Same → update lastSyncedAt → stop. The tool set is deliberately
+    // Milestone 32 — the guard on the Hash Same branch, and the implementation
+    // of the "Refresh Redis Tool Cache" background action.
+    //
+    // The hash answers "has the customer's Swagger changed?". Until this
+    // milestone it was also being asked "do the tools still exist?", which it
+    // cannot answer: the generated set lives only under `tools:<applicationId>`
+    // in Redis, so an eviction, a flush or a Redis restarted without
+    // persistence removed it while the hash in Firestore went on matching. The
+    // sync then reported UNCHANGED on every six-hourly cycle for ever, the
+    // integration stayed ACTIVE with a freshly advanced `lastSyncedAt`, and
+    // chat quietly answered without the customer's data — no error, no log, no
+    // notification, and no way back except a manual Generate Tools.
+    //
+    // Rebuilding is correct precisely because the tool set is *derived*: it is
+    // a deterministic function of a document whose durable pointer
+    // (`swaggerUrl`) and fingerprint (`swaggerHash`) are already in Firestore,
+    // and toolIds are deterministic, so a restored set is byte-for-byte the set
+    // that was lost. That is also why the tools themselves stay out of
+    // Firestore: frozen rule 9 asks that Redis not be permanent business
+    // storage, and the honest way to satisfy it is to make the cache genuinely
+    // rebuildable rather than to keep a second copy of derived data.
+    //
+    // Consulted **only** when the hash matched — `&&` short-circuits, so a
+    // changed Swagger regenerates on its own evidence and never pays for a
+    // Redis round trip. `false` (the key is absent) is the only answer that
+    // restores; `true` covers a legitimately empty set and `null` covers a
+    // Redis that could not be reached. See `hasStoredTools`.
+    const restoring = unchanged && (await this.pipeline.hasStoredTools(integration.integrationId)) === false;
+
+    if (unchanged && !restoring) {
+      // Hash Same → tools present (or Redis unreachable, which is not evidence
+      // of loss) → update lastSyncedAt → stop. The tool set is deliberately
       // left exactly as it is. Status still moves to ACTIVE: reaching this
       // point means the fetch and validation succeeded, so an integration that
       // had been marked FAILED has demonstrably recovered.
@@ -103,6 +146,26 @@ export class SwaggerSyncUseCase {
     }
 
     await this.persistSuccess(integration, loaded.swaggerHash);
+
+    // The one signal a recovery produces. It is a warning rather than an info
+    // line because the interesting fact is not that tools were generated but
+    // that they had gone missing — an operator seeing this repeatedly is
+    // looking at a Redis configured to evict or without persistence, which is
+    // the deployment half of this milestone.
+    //
+    // Deliberately *not* a notification: no row of the frozen trigger table
+    // covers a recovery, and inventing one would announce an infrastructure
+    // event to tenant admins who can do nothing about it.
+    //
+    // Identifiers and a count only, per Milestone 28 — never the Swagger URL,
+    // the tools or their endpoints.
+    if (restoring) {
+      logger.warn("Tool registry was missing and has been rebuilt from the unchanged Swagger document.", {
+        companyId: integration.companyId,
+        integrationId: integration.integrationId,
+        toolCount
+      });
+    }
 
     // Excalidraw trigger table: "Tools Generated → Create activity log", reached
     // here through the scheduled sync's own "Create Activity Log" node — the
@@ -131,7 +194,13 @@ export class SwaggerSyncUseCase {
       }
     });
 
-    return this.result("REGENERATED", integration, toolCount);
+    // RESTORED and REGENERATED are the same work reported honestly: one rebuilt
+    // a lost cache from an unchanged document, the other followed a real
+    // Swagger change. The audit log above is deliberately identical for both —
+    // tools were generated by the scheduled sync either way, and inventing a
+    // second `trigger` vocabulary for it would be an audit-schema change this
+    // milestone has no reason to make.
+    return this.result(restoring ? "RESTORED" : "REGENERATED", integration, toolCount);
   }
 
   private async loadOrMarkFailed(integration: Integration): Promise<LoadedSwaggerDocument> {

@@ -15,11 +15,13 @@ import { RedisToolCacheRepository } from "../src/infrastructure/redis/tool-cache
 import { RedisToolRegistryRepository } from "../src/infrastructure/redis/tool-registry.repository.js";
 import type { Integration } from "../src/modules/integrations/domain/entities/integration.entity.js";
 import type { SwaggerSyncJobPayload } from "../src/modules/integrations/domain/entities/swagger-sync-job.entity.js";
+import type { ToolVectorIndexer } from "../src/modules/integrations/domain/ports/tool-vector-indexer.js";
 import { ListSyncableIntegrationsUseCase } from "../src/modules/integrations/usecase/list-syncable-integrations.usecase.js";
 import { RunSwaggerSyncJobUseCase } from "../src/modules/integrations/usecase/run-swagger-sync-job.usecase.js";
 import { ScanIntegrationsForSyncUseCase } from "../src/modules/integrations/usecase/scan-integrations-for-sync.usecase.js";
 import { SwaggerSyncUseCase } from "../src/modules/integrations/usecase/swagger-sync.usecase.js";
 import { SwaggerToolPipeline } from "../src/modules/integrations/usecase/swagger-tool-pipeline.js";
+import { silenceConsoleError, silenceConsoleWarn } from "./helpers/console.js";
 import { FakeFirestore } from "./helpers/firestore.js";
 import { anIntegration, testEncryptionKey } from "./helpers/fixtures.js";
 import { CustomerApi, type ReceivedRequest } from "./helpers/http.js";
@@ -71,8 +73,18 @@ type Harness = {
   read: (companyId: string, integrationId: string) => Promise<Integration | null>;
 };
 
+/**
+ * Milestone 32 wires an optional vector indexer so a restore can be shown to
+ * re-index through the *existing* pipeline seam rather than a new one — the
+ * production composition root has passed one since Milestone 24.
+ */
+type HarnessOptions = {
+  toolVectorIndexer?: ToolVectorIndexer;
+};
+
 const buildHarness = async (
-  respond: (attempt: number) => { status: number; body?: unknown }
+  respond: (attempt: number) => { status: number; body?: unknown },
+  options: HarnessOptions = {}
 ): Promise<Harness & { stop: () => Promise<void> }> => {
   const swaggerHost = new CustomerApi((_request, attempt) => respond(attempt));
   await swaggerHost.start();
@@ -80,7 +92,11 @@ const buildHarness = async (
   const firestore = new FakeFirestore();
   const redis = new FakeRedis();
   const repository = new FirestoreIntegrationRepository(firestore, new AesGcmCredentialsCipher(testEncryptionKey));
-  const pipeline = new SwaggerToolPipeline(new HttpSwaggerFetcher(loopbackRequester), new RedisToolCacheRepository(redis));
+  const pipeline = new SwaggerToolPipeline(
+    new HttpSwaggerFetcher(loopbackRequester),
+    new RedisToolCacheRepository(redis),
+    options.toolVectorIndexer
+  );
 
   const swaggerSync = new SwaggerSyncUseCase(repository, pipeline);
   const runJob = new RunSwaggerSyncJobUseCase(swaggerSync);
@@ -400,4 +416,203 @@ test("nothing about the sync ever writes tools outside the owning application's 
   await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
 
   assert.deepEqual(harness.redis.keys().sort(), ["tools:app-1", "tools:app-2"]);
+});
+
+/**
+ * Milestone 32 — Tool Registry Durability & Recovery, end to end.
+ *
+ * The generated tool set lives only under `tools:<applicationId>` in Redis. If
+ * that key goes — eviction, a flush, a Redis restarted without persistence —
+ * the Swagger hash in Firestore still matches, so before this milestone every
+ * subsequent cycle reported UNCHANGED and the application was left with no
+ * tools for ever. These drive the real scan → queue → worker → sync → Redis
+ * path with the key genuinely deleted from the shared fake Redis.
+ */
+
+test("M32: a tool set evicted from Redis is restored by the next cycle, with identical toolIds", async (t) => {
+  const harness = await buildHarness(() => ({
+    status: 200,
+    body: swaggerDocument({
+      "/orders": { get: { operationId: "listOrders", summary: "Returns all orders", parameters: [] } }
+    })
+  }));
+  t.after(() => harness.stop());
+  // A recovery writes one operational warning by design; the suite keeps its
+  // own output clean the same way the Milestone 24 paths do.
+  t.after(silenceConsoleWarn());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+
+  const original = await harness.registry.listByApplication("app-1");
+  const afterFirst = await harness.read("company-1", "app-1");
+  assert.equal(original.length, 2);
+
+  // Redis loses the key. Firestore is untouched, so the hash still matches.
+  await harness.redis.del("tools:app-1");
+  assert.deepEqual(await harness.registry.listByApplication("app-1"), []);
+
+  await harness.cycle(new Date("2026-08-24T12:00:00.000Z"));
+
+  const restored = await harness.registry.listByApplication("app-1");
+
+  // Byte-for-byte the set that was lost: tools are a deterministic function of
+  // the document, so a rebuild is a restore rather than a new generation.
+  assert.deepEqual(restored, original);
+  assert.deepEqual(
+    restored.map((tool) => tool.toolId).sort(),
+    original.map((tool) => tool.toolId).sort(),
+    "a report's sectionToolMapping must still resolve after a recovery"
+  );
+
+  const afterSecond = await harness.read("company-1", "app-1");
+  assert.equal(afterSecond!.status, "ACTIVE");
+  assert.equal(afterSecond!.swaggerHash, afterFirst!.swaggerHash, "the Swagger never changed");
+  assert.notEqual(afterSecond!.lastSyncedAt, afterFirst!.lastSyncedAt);
+});
+
+test("M32: a restore re-indexes vectors through the existing pipeline indexer", async (t) => {
+  const indexed: Array<{ applicationId: string; toolIds: string[] }> = [];
+  const harness = await buildHarness(() => ({ status: 200, body: swaggerDocument() }), {
+    toolVectorIndexer: {
+      index: async (applicationId, tools) => {
+        indexed.push({ applicationId, toolIds: tools.map((tool) => tool.toolId) });
+      }
+    }
+  });
+  t.after(() => harness.stop());
+  // A recovery writes one operational warning by design; the suite keeps its
+  // own output clean the same way the Milestone 24 paths do.
+  t.after(silenceConsoleWarn());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+  assert.equal(indexed.length, 1);
+
+  await harness.redis.del("tools:app-1");
+  await harness.cycle(new Date("2026-08-24T12:00:00.000Z"));
+
+  // The recovery goes through `generateAndStore`, so embeddings are rebuilt for
+  // free — no second code path, and no lazy backfill needed to catch up.
+  assert.equal(indexed.length, 2);
+  assert.deepEqual(indexed[1], indexed[0]);
+
+  // An unchanged cycle with the tools still present indexes nothing further.
+  await harness.cycle(new Date("2026-08-24T18:00:00.000Z"));
+  assert.equal(indexed.length, 2);
+});
+
+test("M32: a recovery writes only into the owning application's registry key", async (t) => {
+  const harness = await buildHarness(() => ({ status: 200, body: swaggerDocument() }));
+  t.after(() => harness.stop());
+  // A recovery writes one operational warning by design; the suite keeps its
+  // own output clean the same way the Milestone 24 paths do.
+  t.after(silenceConsoleWarn());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+  await seed(
+    harness,
+    anIntegration({ companyId: "company-2", integrationId: "app-2", swaggerHash: null, lastSyncedAt: null })
+  );
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+
+  const otherTenantBefore = await harness.registry.listByApplication("app-2");
+  assert.equal(otherTenantBefore.length, 1);
+
+  // Only one tenant loses its cache.
+  await harness.redis.del("tools:app-1");
+
+  await harness.cycle(new Date("2026-08-24T12:00:00.000Z"));
+
+  assert.equal((await harness.registry.listByApplication("app-1")).length, 1);
+  assert.deepEqual(await harness.registry.listByApplication("app-2"), otherTenantBefore);
+  assert.deepEqual(harness.redis.keys().sort(), ["tools:app-1", "tools:app-2"]);
+});
+
+test("M32: two scans in one window restore once, under the existing job-id deduplication", async (t) => {
+  const harness = await buildHarness(() => ({ status: 200, body: swaggerDocument() }));
+  t.after(() => harness.stop());
+  // A recovery writes one operational warning by design; the suite keeps its
+  // own output clean the same way the Milestone 24 paths do.
+  t.after(silenceConsoleWarn());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+  const downloadsAfterFirst = harness.swaggerRequests.length;
+
+  await harness.redis.del("tools:app-1");
+
+  // Same 6-hour window, so the deterministic job id is the same and the second
+  // scan queues nothing. The recovery inherits that guarantee unchanged.
+  const first = await harness.scan(new Date("2026-08-24T12:00:00.000Z"));
+  const second = await harness.scan(new Date("2026-08-24T14:00:00.000Z"));
+  await harness.drain();
+
+  assert.equal(first.enqueued, 1);
+  assert.equal(second.enqueued, 0);
+  assert.equal(second.duplicates, 1);
+  assert.equal(harness.swaggerRequests.length - downloadsAfterFirst, 1, "one download, one restore");
+  assert.equal((await harness.registry.listByApplication("app-1")).length, 1);
+});
+
+test("M32: a Redis read failure is not evidence of loss — the integration stays ACTIVE", async (t) => {
+  const harness = await buildHarness(() => ({ status: 200, body: swaggerDocument() }));
+  t.after(() => harness.stop());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+  const afterFirst = await harness.read("company-1", "app-1");
+
+  harness.redis.failReads = "READONLY You cannot write against a read only replica.";
+
+  const logged: unknown[][] = [];
+  const restoreConsole = silenceConsoleError((...args: unknown[]) => logged.push(args));
+
+  try {
+    await harness.cycle(new Date("2026-08-24T12:00:00.000Z"));
+  } finally {
+    restoreConsole();
+    harness.redis.failReads = null;
+  }
+
+  const afterSecond = await harness.read("company-1", "app-1");
+
+  // Marking FAILED here would announce a Redis outage to every tenant admin as
+  // an integration that "requires attention", and would do it on every cycle.
+  assert.equal(afterSecond!.status, "ACTIVE");
+  assert.equal(afterSecond!.swaggerHash, afterFirst!.swaggerHash);
+  assert.equal(logged.length, 1);
+  assert.equal((JSON.parse(String(logged[0]![0])) as { severity: string }).severity, "error");
+
+  // The tools were never actually lost, and nothing overwrote them.
+  assert.equal((await harness.registry.listByApplication("app-1")).length, 1);
+});
+
+test("M32: a Swagger with no operations stays UNCHANGED cycle after cycle", async (t) => {
+  const harness = await buildHarness(() => ({
+    status: 200,
+    body: { openapi: "3.0.0", info: { title: "Empty", version: "1.0.0" }, paths: {} }
+  }));
+  t.after(() => harness.stop());
+
+  await seed(harness, anIntegration({ swaggerHash: null, lastSyncedAt: null }));
+
+  await harness.cycle(new Date("2026-08-24T06:00:00.000Z"));
+
+  assert.deepEqual(await harness.registry.listByApplication("app-1"), []);
+  const downloadsAfterFirst = harness.swaggerRequests.length;
+
+  // The key exists and holds `[]`. Reading that as loss would re-download and
+  // regenerate this integration every six hours, for ever.
+  await harness.cycle(new Date("2026-08-24T12:00:00.000Z"));
+  await harness.cycle(new Date("2026-08-24T18:00:00.000Z"));
+
+  assert.equal(harness.swaggerRequests.length - downloadsAfterFirst, 2, "one download per cycle, and no more");
+  assert.equal((await harness.read("company-1", "app-1"))!.status, "ACTIVE");
+  assert.deepEqual(await harness.registry.listByApplication("app-1"), []);
 });

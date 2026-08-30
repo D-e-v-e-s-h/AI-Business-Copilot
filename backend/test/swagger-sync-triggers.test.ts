@@ -8,7 +8,9 @@ import type { Integration } from "../src/modules/integrations/domain/entities/in
 import type { IntegrationRepository } from "../src/modules/integrations/domain/repository/integration.repository.js";
 import type { SwaggerFetcher } from "../src/modules/integrations/domain/repository/swagger-fetcher.js";
 import type { ToolCacheRepository } from "../src/modules/integrations/domain/repository/tool-cache.repository.js";
+import { extractOperations, parseOpenApiDocument } from "../src/modules/integrations/domain/services/openapi-document.service.js";
 import { computeSwaggerHash } from "../src/modules/integrations/domain/services/swagger-hash.service.js";
+import { buildTools } from "../src/modules/integrations/domain/services/tool-generator.service.js";
 import { SwaggerSyncUseCase } from "../src/modules/integrations/usecase/swagger-sync.usecase.js";
 import { SwaggerToolPipeline } from "../src/modules/integrations/usecase/swagger-tool-pipeline.js";
 import { INTEGRATION_NOTIFICATION_PERMISSION } from "../src/modules/notifications/domain/constants/system-notification-audience.js";
@@ -74,17 +76,32 @@ const fakeRepository = (existing: Integration): Repo => {
 
 type Cache = ToolCacheRepository & { stored: Array<{ applicationId: string; tools: GeneratedTool[] }> };
 
-const fakeToolCache = (): Cache => {
+/**
+ * Behaves like the real `RedisToolCacheRepository`: `getTools` answers with
+ * what `storeTools` wrote, and an unwritten key reads as `null`. Milestone 32's
+ * recovery guard turns on exactly that distinction, so a fake that always
+ * claimed to have lost its tools would send every hash-match case here down the
+ * restore branch. `alreadyStored` seeds the tools an integration that has
+ * synced before would already have.
+ */
+const fakeToolCache = (alreadyStored?: readonly GeneratedTool[]): Cache => {
+  let current: GeneratedTool[] | null = alreadyStored ? [...alreadyStored] : null;
+
   const cache: Cache = {
     stored: [],
     storeTools: async (applicationId: string, tools: readonly GeneratedTool[]) => {
       cache.stored.push({ applicationId, tools: [...tools] });
+      current = [...tools];
     },
-    getTools: async () => null
+    getTools: async () => (current === null ? null : [...current])
   };
 
   return cache;
 };
+
+/** The tool set a document generates, as a previous sync would have stored it. */
+const toolsFor = (raw: unknown, applicationId = "app-1"): GeneratedTool[] =>
+  buildTools(extractOperations(parseOpenApiDocument(raw)), applicationId);
 
 const fetcherFor = (result: unknown): SwaggerFetcher => ({ fetch: async () => result });
 
@@ -180,7 +197,7 @@ test("an unchanged sync logs nothing, because nothing changed", async () => {
   const integration = anIntegration({ swaggerHash: documentHash });
   const audit = recordingActivityLogger();
 
-  await syncWith(fakeRepository(integration), fetcherFor(document), fakeToolCache(), audit).execute(
+  await syncWith(fakeRepository(integration), fetcherFor(document), fakeToolCache(toolsFor(document)), audit).execute(
     integration.companyId,
     integration.integrationId
   );
@@ -307,7 +324,8 @@ test("a recovery re-arms the transition, so the next genuine failure is announce
   const recovered = await syncWith(
     recoveryRepository,
     fetcherFor(document),
-    fakeToolCache(),
+    // Its tools are still in Redis; only the Swagger *host* had been failing.
+    fakeToolCache(toolsFor(document)),
     undefined,
     notices
   ).execute(recoveredFrom.companyId, recoveredFrom.integrationId);
