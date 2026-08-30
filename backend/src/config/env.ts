@@ -6,6 +6,11 @@ import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js"
 import { logLevelSchema } from "./logger.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
 import { trustProxySchema } from "./rate-limit.js";
+import {
+  integrationCredentialsEncryptionKeySchema,
+  mainAppJwtSecretSchema,
+  productionSecretIssues
+} from "./secrets.js";
 import { firebaseStorageBucketSchema } from "./storage.js";
 import {
   whatsAppAccessTokenSchema,
@@ -38,14 +43,11 @@ const environmentSchema = z.object({
   // configured storage bucket", and delivery is gated behind storage, so a
   // deployment without a bucket could not produce a report at all.
   FIREBASE_STORAGE_BUCKET: firebaseStorageBucketSchema,
-  MAIN_APP_JWT_SECRET: z.string().trim().min(1).optional(),
-  INTEGRATION_CREDENTIALS_ENCRYPTION_KEY: z
-    .string()
-    .trim()
-    .refine((value) => Buffer.from(value, "base64").length === 32, {
-      message: "INTEGRATION_CREDENTIALS_ENCRYPTION_KEY must be a base64-encoded 32-byte key"
-    })
-    .optional(),
+  // Milestone 34. Both stay optional at the field level — development and the
+  // test suite must keep booting without them — and become required in
+  // production through the refinement below. See config/secrets.ts.
+  MAIN_APP_JWT_SECRET: mainAppJwtSecretSchema,
+  INTEGRATION_CREDENTIALS_ENCRYPTION_KEY: integrationCredentialsEncryptionKeySchema,
   REDIS_URL: z
     .string()
     .trim()
@@ -66,6 +68,14 @@ const environmentSchema = z.object({
   WHATSAPP_PHONE_NUMBER_ID: whatsAppPhoneNumberIdSchema,
   WHATSAPP_TEMPLATE_NAME: whatsAppTemplateNameSchema,
   WHATSAPP_TEMPLATE_LANGUAGE: whatsAppTemplateLanguageSchema
+}).superRefine((value, context) => {
+  // Milestone 34. Attached to the object rather than to the fields because the
+  // rule depends on NODE_ENV, which a field-level schema cannot see. Each issue
+  // carries the variable as its `path`, so it lands in `fieldErrors` under its
+  // own name and the failure printed below names it like any other.
+  for (const issue of productionSecretIssues(value)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: [issue.variable], message: issue.message });
+  }
 });
 
 const parsedEnvironment = environmentSchema.safeParse(process.env);

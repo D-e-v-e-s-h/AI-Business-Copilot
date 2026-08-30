@@ -72,19 +72,42 @@ export type ShutdownOptions = {
   exit: (code: number) => void;
 };
 
+export type ShutdownRequest = {
+  /**
+   * The lowest code this shutdown may exit with — Milestone 34.
+   *
+   * A signal leaves it at 0, so a clean drain still reports success. A crash
+   * raises it to 1, and it is a *floor* rather than an exit code so the failure
+   * paths below still win: a drain that also fails to close the server cannot
+   * be talked back down to 1 from a code that already means the same thing.
+   *
+   * It is deliberately **sticky**. A crash arriving while a SIGTERM drain is
+   * already running cannot start a second drain (the `started` guard), but it
+   * must still change the outcome — a process that crashed has not shut down
+   * cleanly, and an operator reading exit codes would otherwise see 0.
+   */
+  minimumExitCode?: number;
+};
+
+export type ShutdownHandler = (signal: string, request?: ShutdownRequest) => void;
+
 /**
  * Builds the signal handler. Returns a function rather than registering one, so
  * the routine is testable and `server.ts` stays wiring.
  *
  * The handler is idempotent: a second signal during shutdown is logged and
- * ignored rather than starting a second drain.
+ * ignored rather than starting a second drain. It still raises the exit-code
+ * floor, which is the one thing a later call may change.
  */
-export const createShutdownHandler = (options: ShutdownOptions): ((signal: string) => void) => {
+export const createShutdownHandler = (options: ShutdownOptions): ShutdownHandler => {
   const deadlineMs = options.deadlineMs ?? SHUTDOWN_DEADLINE_MS;
   let started = false;
   let finished = false;
+  let exitCodeFloor = 0;
 
-  return (signal: string): void => {
+  return (signal: string, request: ShutdownRequest = {}): void => {
+    exitCodeFloor = Math.max(exitCodeFloor, request.minimumExitCode ?? 0);
+
     if (started) {
       logger.warn("Shutdown already in progress; ignoring signal.", { signal });
 
@@ -103,7 +126,7 @@ export const createShutdownHandler = (options: ShutdownOptions): ((signal: strin
 
       finished = true;
       clearTimeout(deadline);
-      options.exit(code);
+      options.exit(Math.max(code, exitCodeFloor));
     };
 
     const deadline = setTimeout(() => {
@@ -157,3 +180,43 @@ export const createShutdownHandler = (options: ShutdownOptions): ((signal: strin
     });
   };
 };
+
+/**
+ * The two ways this process can die without being asked to — Milestone 34.
+ *
+ * `uncaughtException` and `unhandledRejection` both default in Node to printing
+ * and exiting immediately, which meant the Milestone 33 shutdown above was
+ * reached only by a signal. The failure class most likely to end this process
+ * was the one class that skipped every part of it: no idle-connection close, no
+ * worker drain, no deadline — a BullMQ job simply stopped mid-write and its
+ * lock had to expire.
+ *
+ * So a crash now takes the same path a SIGTERM does, with two differences: the
+ * error is logged first, in the structured form the Milestone 28 rules permit
+ * (`errorName`/`errorMessage`/`errorStack`, never the raw error), and the
+ * shutdown is asked to exit non-zero however cleanly it drains.
+ *
+ * `toErrorMessage` rather than `String(error)` because an `unhandledRejection`
+ * carries a *reason*, which need not be an `Error` at all.
+ *
+ * This is deliberately not a recovery mechanism. After an uncaught exception the
+ * process is in an undefined state; draining for up to SHUTDOWN_DEADLINE_MS is
+ * a bounded attempt to finish what is already in flight, not a decision to keep
+ * serving.
+ */
+export type CrashKind = "uncaughtException" | "unhandledRejection";
+
+export const createCrashHandler =
+  (shutdown: ShutdownHandler): ((kind: CrashKind, error: unknown) => void) =>
+  (kind, error) => {
+    logger.error("Fatal error; shutting down.", {
+      signal: kind,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: toErrorMessage(error),
+      errorStack: error instanceof Error ? error.stack : undefined
+    });
+
+    // The same handler instance the signals use — never a second drain. If one
+    // is already running, this only raises its exit-code floor.
+    shutdown(kind, { minimumExitCode: 1 });
+  };

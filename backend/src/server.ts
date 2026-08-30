@@ -3,7 +3,7 @@ import { env } from "./config/env.js";
 import { logger, toErrorMessage } from "./config/logger.js";
 import { startReportJobs, stopReportJobs } from "./jobs/report.job.js";
 import { startSwaggerSyncJobs, stopSwaggerSyncJobs } from "./jobs/swagger-sync.job.js";
-import { createShutdownHandler } from "./shutdown.js";
+import { createCrashHandler, createShutdownHandler } from "./shutdown.js";
 
 const server = app.listen(env.PORT, () => {
   logger.info("AI Business Copilot backend listening.", { port: env.PORT, environment: env.NODE_ENV });
@@ -34,3 +34,16 @@ const shutdown = createShutdownHandler({
 
 process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));
+
+// Milestone 34. Node's default for both is to print and exit immediately, which
+// skipped the drain above entirely — so the failure most likely to end this
+// process was the one that abandoned in-flight work and left a BullMQ job to
+// time its lock out. Both now take the same bounded path a signal does, and
+// exit non-zero however cleanly it completes.
+//
+// `.on`, not `.once`: a second crash while the first is draining must still be
+// logged, and it raises the exit-code floor rather than starting a second drain.
+const crashed = createCrashHandler(shutdown);
+
+process.on("uncaughtException", (error: unknown) => crashed("uncaughtException", error));
+process.on("unhandledRejection", (reason: unknown) => crashed("unhandledRejection", reason));

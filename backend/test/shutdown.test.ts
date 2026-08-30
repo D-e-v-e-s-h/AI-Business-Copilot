@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createLogger, resetLogger, type LogEntry } from "../src/config/logger.js";
-import { createShutdownHandler, SHUTDOWN_DEADLINE_MS, type ClosableServer } from "../src/shutdown.js";
+import {
+  createCrashHandler,
+  createShutdownHandler,
+  SHUTDOWN_DEADLINE_MS,
+  type ClosableServer
+} from "../src/shutdown.js";
 
 /**
  * Milestone 33 — bounded graceful shutdown.
@@ -270,4 +275,132 @@ test("a server without the connection-closing methods still shuts down", async (
 
     assert.deepEqual(exits, [0]);
   });
+});
+
+/* ------------------------------------------ Milestone 34 — crash safety (D1) */
+
+test("a crash logs through the operational logger and drains like a signal", async () => {
+  await withCapturedLogs(async (entries) => {
+    const server = new FakeServer();
+    const exits: number[] = [];
+    let stopped = false;
+
+    const shutdown = createShutdownHandler({
+      server,
+      stopBackgroundJobs: [
+        async () => {
+          stopped = true;
+        }
+      ],
+      deadlineMs: 5_000,
+      exit: (code) => exits.push(code)
+    });
+
+    createCrashHandler(shutdown)("uncaughtException", new Error("boom"));
+    server.finishClose();
+    await settle();
+
+    // The whole point of D1: the crash takes the same bounded path a signal
+    // does, rather than Node's default of exiting before any of it runs.
+    assert.equal(server.idleClosed, 1);
+    assert.equal(stopped, true);
+
+    const fatal = entries.find((entry) => entry.line.includes("Fatal error; shutting down"));
+    assert.ok(fatal);
+    assert.equal(fatal?.level, "error");
+    assert.ok(fatal?.line.includes("uncaughtException"));
+    assert.ok(fatal?.line.includes("boom"));
+  });
+});
+
+test("a crash exits non-zero even when the drain itself is clean", async () => {
+  await withCapturedLogs(async () => {
+    const server = new FakeServer();
+    const exits: number[] = [];
+
+    const shutdown = createShutdownHandler({
+      server,
+      stopBackgroundJobs: [],
+      deadlineMs: 5_000,
+      exit: (code) => exits.push(code)
+    });
+
+    createCrashHandler(shutdown)("unhandledRejection", new Error("nope"));
+    server.finishClose();
+    await settle();
+
+    // A clean drain would normally exit 0; a process that crashed must not
+    // report success however tidily it shut down afterwards.
+    assert.deepEqual(exits, [1]);
+  });
+});
+
+test("a crash during an in-progress signal shutdown still forces exit 1", async () => {
+  await withCapturedLogs(async () => {
+    const server = new FakeServer();
+    const exits: number[] = [];
+
+    const shutdown = createShutdownHandler({
+      server,
+      stopBackgroundJobs: [],
+      deadlineMs: 5_000,
+      exit: (code) => exits.push(code)
+    });
+
+    shutdown("SIGTERM");
+    // The `started` guard refuses a second drain — but the exit-code floor is
+    // sticky, which is the one thing a later call is allowed to change.
+    createCrashHandler(shutdown)("uncaughtException", new Error("late"));
+    server.finishClose();
+    await settle();
+
+    assert.equal(server.idleClosed, 1, "no second drain may start");
+    assert.deepEqual(exits, [1]);
+  });
+});
+
+test("a crash still respects the shutdown deadline rather than exiting at once", async () => {
+  await withCapturedLogs(async (entries) => {
+    const server = new FakeServer();
+    const exits: number[] = [];
+
+    const shutdown = createShutdownHandler({
+      server,
+      stopBackgroundJobs: [],
+      deadlineMs: 30,
+      exit: (code) => exits.push(code)
+    });
+
+    createCrashHandler(shutdown)("uncaughtException", new Error("hang"));
+    assert.deepEqual(exits, [], "the crash must not exit before the drain is given its window");
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+
+    assert.deepEqual(exits, [1]);
+    assert.equal(server.allClosed, 1);
+    assert.ok(entries.some((entry) => entry.line.includes("Shutdown deadline exceeded")));
+  });
+});
+
+test("a non-Error rejection reason is logged without throwing", async () => {
+  await withCapturedLogs(async (entries) => {
+    const server = new FakeServer();
+    const shutdown = createShutdownHandler({
+      server,
+      stopBackgroundJobs: [],
+      deadlineMs: 5_000,
+      exit: () => undefined
+    });
+
+    // `unhandledRejection` carries a reason, which need not be an Error at all.
+    assert.doesNotThrow(() => createCrashHandler(shutdown)("unhandledRejection", "a bare string"));
+
+    const fatal = entries.find((entry) => entry.line.includes("Fatal error; shutting down"));
+    assert.ok(fatal);
+    assert.ok(fatal?.line.includes("a bare string"));
+  });
+});
+
+test("the deadline default is unchanged by crash handling", () => {
+  assert.equal(SHUTDOWN_DEADLINE_MS, 10_000);
 });
