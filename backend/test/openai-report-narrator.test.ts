@@ -54,7 +54,12 @@ test("generateBusinessSummary - sends only normalized report data to OpenAI", as
 
   const userMessage = calls[0]?.messages.find((message) => message.role === "user")?.content ?? "";
 
-  assert.deepEqual(JSON.parse(userMessage), narrativeInput);
+  // Milestone 33 adds one machinery field beside the rows: `dataTruncated`,
+  // which tells the model whether it is looking at the whole data set. The
+  // rows themselves must still arrive exactly as normalized, and the point of
+  // this test — that nothing about tools, endpoints or credentials travels with
+  // them — is unchanged.
+  assert.deepEqual(JSON.parse(userMessage), { ...narrativeInput, dataTruncated: false });
   assert.ok(!userMessage.includes("toolId"));
   assert.ok(!userMessage.includes("endpoint"));
   assert.ok(!userMessage.includes("credentials"));

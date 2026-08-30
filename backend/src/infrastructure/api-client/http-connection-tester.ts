@@ -9,6 +9,24 @@ import { OutboundRequestError, safeHttpsRequest, type SafeHttpsRequester } from 
 const REQUEST_TIMEOUT_MS = 5_000;
 
 /**
+ * The tightest of the three outbound caps — Milestone 33.
+ *
+ * This method reads `response.status` and nothing else: the body is buffered
+ * and discarded unread, so no amount of it is ever useful and the ceiling
+ * exists purely to stop the unbounded case. It is also the cheapest path to
+ * abuse, being the one endpoint whose entire purpose is making the backend
+ * fetch an arbitrary URL.
+ *
+ * Not smaller than 1 MB, though, and that is the deliberate part. A customer's
+ * `baseApiUrl` root does not always answer with a compact JSON error — it may
+ * serve an HTML landing page or a single-page-app index. Capping below that
+ * would report a perfectly reachable application as unreachable, which is a
+ * false negative on the one button whose whole job is answering "can you reach
+ * us?".
+ */
+export const MAX_CONNECTION_TEST_RESPONSE_BYTES = 1024 * 1024;
+
+/**
  * Injects the auth header appropriate for BEARER/API_KEY credentials via the
  * shared domain helper (also used by tool execution), so both outbound paths
  * apply credentials identically. OAUTH2 token exchange (POST to tokenUrl to
@@ -32,6 +50,7 @@ export class HttpConnectionTester implements ConnectionTester {
         method: "GET",
         headers: buildAuthHeaders(target),
         timeoutMs: REQUEST_TIMEOUT_MS,
+        maxResponseBytes: MAX_CONNECTION_TEST_RESPONSE_BYTES,
         label: "connection-test"
       });
 

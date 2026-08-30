@@ -34,6 +34,12 @@ export class CustomerApi {
 
   public async start(): Promise<void> {
     this.server = createServer((request: IncomingMessage, response: ServerResponse) => {
+      // Milestone 33 tests make the client cut the connection mid-body once a
+      // response passes its size cap. The resulting write failure surfaces here
+      // as a ServerResponse 'error'; unhandled, it would take the test process
+      // down instead of the request.
+      response.on("error", () => undefined);
+
       const chunks: Buffer[] = [];
 
       request.on("data", (chunk: Buffer) => chunks.push(chunk));

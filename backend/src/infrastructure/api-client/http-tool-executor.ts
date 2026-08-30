@@ -1,4 +1,7 @@
-import { TOOL_EXECUTION_TIMEOUT_MS } from "../../modules/ai/tools/domain/constants/tool-execution.constants.js";
+import {
+  MAX_TOOL_EXECUTION_RESPONSE_BYTES,
+  TOOL_EXECUTION_TIMEOUT_MS
+} from "../../modules/ai/tools/domain/constants/tool-execution.constants.js";
 import type {
   ToolExecutionRequest,
   ToolExecutionResult,
@@ -12,7 +15,7 @@ import {
 } from "../../modules/ai/tools/domain/services/tool-request-builder.service.js";
 import { isExecutableAuthenticationType } from "../../modules/integrations/domain/services/integration-authentication.service.js";
 import {
-  isOutboundPolicyFailure,
+  isNonRetryableOutboundFailure,
   OutboundRequestError,
   safeHttpsRequest,
   type SafeHttpsRequester
@@ -21,7 +24,10 @@ import {
 type AttemptOutcome =
   | { kind: "response"; statusCode: number; ok: boolean; data: unknown }
   | { kind: "transport"; message: string }
-  /** A destination the policy refuses. Never retried — it cannot become allowed. */
+    /**
+   * A destination the policy refuses, or a response past the size cap. Never
+   * retried: an identical request cannot produce a different outcome.
+   */
   | { kind: "refused"; message: string };
 
 /**
@@ -57,6 +63,7 @@ const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester):
       headers: request.headers,
       body: request.body,
       timeoutMs: TOOL_EXECUTION_TIMEOUT_MS,
+      maxResponseBytes: MAX_TOOL_EXECUTION_RESPONSE_BYTES,
       label: "tool-execution"
     });
 
@@ -67,7 +74,9 @@ const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester):
       data: readBody(response.body, response.contentType)
     };
   } catch (error) {
-    if (isOutboundPolicyFailure(error)) {
+    // A refused destination, or a response past the size cap: neither becomes
+    // acceptable by asking again, so neither spends the Chapter 8 budget.
+    if (isNonRetryableOutboundFailure(error)) {
       return { kind: "refused", message: (error as OutboundRequestError).message };
     }
 

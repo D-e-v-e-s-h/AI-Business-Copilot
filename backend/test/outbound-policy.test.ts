@@ -186,7 +186,7 @@ test("a hostname that resolves to a blocked address is refused at connect time",
   assert.equal(findOutboundUrlError("https://localhost:9/x"), null, "the URL layer cannot see this");
 
   await assert.rejects(
-    () => safeHttpsRequest({ url: "https://localhost:9/x", method: "GET", timeoutMs: 2_000, label: "test" }),
+    () => safeHttpsRequest({ url: "https://localhost:9/x", method: "GET", timeoutMs: 2_000, maxResponseBytes: 1024, label: "test" }),
     (error: unknown) => {
       assert.ok(error instanceof OutboundRequestError);
       assert.equal(error.reason, "BLOCKED_ADDRESS");
@@ -200,7 +200,7 @@ test("a hostname that resolves to a blocked address is refused at connect time",
 test("the guarded client refuses http and literal blocked hosts before opening a socket", async () => {
   for (const url of ["http://api.customer.example/v1", "https://127.0.0.1:9/v1", "https://[::1]:9/v1"]) {
     await assert.rejects(
-      () => safeHttpsRequest({ url, method: "GET", timeoutMs: 2_000, label: "test" }),
+      () => safeHttpsRequest({ url, method: "GET", timeoutMs: 2_000, maxResponseBytes: 1024, label: "test" }),
       (error: unknown) => error instanceof OutboundRequestError && error.message === OUTBOUND_POLICY_MESSAGE,
       `${url} must be refused`
     );
@@ -228,7 +228,7 @@ test("a redirecting target fails the request rather than being followed", async 
 
   try {
     await assert.rejects(
-      () => loopbackRequester({ url: `${api.baseUrl}/v1`, method: "GET", timeoutMs: 2_000, label: "test" }),
+      () => loopbackRequester({ url: `${api.baseUrl}/v1`, method: "GET", timeoutMs: 2_000, maxResponseBytes: 1024, label: "test" }),
       (error: unknown) => {
         assert.ok(error instanceof OutboundRequestError);
         assert.equal(error.reason, "REDIRECT_REFUSED");
@@ -335,6 +335,7 @@ test("a refusal is logged with a label and a reason, and never a URL, host or ad
       url: "https://169.254.169.254/latest/meta-data/",
       method: "GET",
       timeoutMs: 2_000,
+      maxResponseBytes: 1024,
       label: "swagger-fetch"
     }).catch(() => undefined);
   } finally {

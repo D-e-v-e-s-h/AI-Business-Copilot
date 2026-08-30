@@ -1,6 +1,7 @@
 import { request as httpRequest } from "node:http";
 
 import {
+  BoundedBodyReader,
   isRedirectStatus,
   OutboundRequestError,
   type SafeHttpsRequest,
@@ -61,9 +62,21 @@ export const loopbackRequester: SafeHttpsRequester = async (input: SafeHttpsRequ
           return;
         }
 
-        const chunks: Buffer[] = [];
+        // Milestone 33. The size cap is shared with the guarded client through
+        // `BoundedBodyReader` rather than copied: this transport exists to keep
+        // every behaviour identical except the scheme, and a limit that only
+        // the production path applied would leave the suite green over an
+        // uncapped read.
+        const reader = new BoundedBodyReader(input.maxResponseBytes);
 
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("data", (chunk: Buffer) => {
+          if (reader.push(chunk)) {
+            return;
+          }
+
+          fail("RESPONSE_TOO_LARGE");
+          response.destroy();
+        });
 
         response.on("end", () => {
           if (settled) {
@@ -74,7 +87,7 @@ export const loopbackRequester: SafeHttpsRequester = async (input: SafeHttpsRequ
           resolve({
             status,
             contentType: response.headers["content-type"] ?? "",
-            body: Buffer.concat(chunks).toString("utf8")
+            body: reader.toBody()
           });
         });
 

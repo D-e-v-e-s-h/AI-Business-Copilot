@@ -3,6 +3,7 @@ import { env } from "./config/env.js";
 import { logger, toErrorMessage } from "./config/logger.js";
 import { startReportJobs, stopReportJobs } from "./jobs/report.job.js";
 import { startSwaggerSyncJobs, stopSwaggerSyncJobs } from "./jobs/swagger-sync.job.js";
+import { createShutdownHandler } from "./shutdown.js";
 
 const server = app.listen(env.PORT, () => {
   logger.info("AI Business Copilot backend listening.", { port: env.PORT, environment: env.NODE_ENV });
@@ -20,29 +21,16 @@ void startSwaggerSyncJobs().catch((error: unknown) => {
   logger.error("Failed to start background Swagger sync jobs.", { errorMessage: toErrorMessage(error) });
 });
 
-const shutdown = (signal: string): void => {
-  logger.info("Shutdown signal received.", { signal });
-  server.close((error) => {
-    void Promise.allSettled([stopReportJobs(), stopSwaggerSyncJobs()])
-      .then((results) => {
-        for (const result of results) {
-          if (result.status === "rejected") {
-            logger.error("Failed to stop background jobs cleanly.", {
-              errorMessage: toErrorMessage(result.reason)
-            });
-          }
-        }
-      })
-      .finally(() => {
-        if (error) {
-          logger.error("Failed to close server cleanly.", { errorMessage: toErrorMessage(error) });
-          process.exit(1);
-        }
-
-        process.exit(0);
-      });
-  });
-};
+// Milestone 33. The routine itself lives in `shutdown.ts` so it can be tested
+// without binding a port or exiting the process; this file stays wiring. It
+// stops the queue workers in parallel with HTTP draining and force-exits at
+// SHUTDOWN_DEADLINE_MS, where previously both waited on `server.close` firing
+// a callback that a single hung request could withhold forever.
+const shutdown = createShutdownHandler({
+  server,
+  stopBackgroundJobs: [stopReportJobs, stopSwaggerSyncJobs],
+  exit: (code) => process.exit(code)
+});
 
 process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));

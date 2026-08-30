@@ -5,6 +5,7 @@ import type {
   ResponseGenerationInput,
   ToolCandidateSummary
 } from "../../modules/ai/graph/domain/ports/language-model.js";
+import { boundPromptPayload } from "./prompt-payload.js";
 
 export type ChatCompletionMessage = { role: "system" | "user"; content: string };
 
@@ -37,7 +38,7 @@ const PARAMETER_EXTRACTION_SYSTEM_PROMPT =
   "Extract values for the given API parameters from the user message. Respond with a single JSON object mapping each parameter name to its extracted value. Omit a parameter entirely if its value cannot be confidently determined from the message. Do not guess or invent values.";
 
 const RESPONSE_GENERATION_SYSTEM_PROMPT =
-  "You are the AI Business Copilot, responding to a user in clear, human-friendly language. conversationContext holds earlier messages of this same conversation, oldest first — use it to resolve references such as \"that one\" or \"the same period\", but answer the current userMessage. If missingParameters is non-empty, ask the user specifically for those values instead of guessing or claiming an action was completed. If toolExecutionFailed is true, tell the user their request could not be completed right now and suggest trying again, without inventing data. Base any business facts you state only on toolResults; never invent values it does not contain. Never mention internal tool identifiers, API endpoints, credentials, or other system implementation details.";
+  "You are the AI Business Copilot, responding to a user in clear, human-friendly language. conversationContext holds earlier messages of this same conversation, oldest first — use it to resolve references such as \"that one\" or \"the same period\", but answer the current userMessage. If missingParameters is non-empty, ask the user specifically for those values instead of guessing or claiming an action was completed. If toolExecutionFailed is true, tell the user their request could not be completed right now and suggest trying again, without inventing data. Base any business facts you state only on toolResults; never invent values it does not contain. If toolResultsTruncated is true, toolResults holds only part of what the tool returned: say plainly that the data is incomplete, and do not state a total, count, maximum, minimum, or any \"all\"/\"none\"/\"only\" claim as though it covered the whole set. Never mention internal tool identifiers, API endpoints, credentials, or other system implementation details.";
 
 const requestJson = async (
   client: ChatCompletionsClient,
@@ -123,6 +124,14 @@ export class OpenAiLanguageModel implements AiLanguageModel {
   }
 
   public async generateResponse(input: ResponseGenerationInput): Promise<string> {
+    // Milestone 33. The Main Application's response is the one unbounded input
+    // to this prompt — the transport cap above it protects this process's
+    // memory, not OpenAI's context window, and the two are far apart. Bounding
+    // it here is also what makes `context_length_exceeded` unreachable: that
+    // status is a 400, which the SDK does not retry, so before this bound an
+    // oversized result quietly cost the user their whole turn.
+    const toolResults = boundPromptPayload(input.toolResults);
+
     const completion = await this.client.chat.completions.create({
       model: this.model,
       temperature: 0.3,
@@ -139,7 +148,12 @@ export class OpenAiLanguageModel implements AiLanguageModel {
               : null,
             toolParameters: input.toolParameters,
             missingParameters: input.missingParameters,
-            toolResults: input.toolResults,
+            toolResults: toolResults.value,
+            // Never truncate silently: a model that cannot tell a partial
+            // result from a whole one will state totals over rows it was not
+            // shown. The system prompt turns this flag into that instruction.
+            toolResultsTruncated: toolResults.truncated,
+            ...(toolResults.truncated ? { toolResultsOmittedItems: toolResults.omittedItems } : {}),
             toolExecutionFailed: input.toolExecutionFailed
           })
         }

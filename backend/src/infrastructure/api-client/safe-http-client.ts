@@ -40,6 +40,7 @@ export type OutboundFailureReason =
   | "INSECURE_SCHEME"
   | "BLOCKED_ADDRESS"
   | "REDIRECT_REFUSED"
+  | "RESPONSE_TOO_LARGE"
   | "TIMEOUT"
   | "UNREACHABLE";
 
@@ -59,6 +60,8 @@ export const outboundFailureMessage = (reason: OutboundFailureReason): string =>
       return OUTBOUND_POLICY_MESSAGE;
     case "REDIRECT_REFUSED":
       return "The URL responded with a redirect, which is not permitted.";
+    case "RESPONSE_TOO_LARGE":
+      return "The target application's response was too large to process.";
     case "TIMEOUT":
     case "UNREACHABLE":
       return "The target application could not be reached.";
@@ -86,6 +89,26 @@ export class OutboundRequestError extends Error {
 export const isOutboundPolicyFailure = (error: unknown): boolean =>
   error instanceof OutboundRequestError &&
   (error.reason === "BLOCKED_ADDRESS" || error.reason === "INSECURE_SCHEME" || error.reason === "INVALID_URL");
+
+/**
+ * Every failure for which repeating the identical request cannot change the
+ * outcome — Milestone 33.
+ *
+ * A destination refusal (above), plus an over-cap response: the same URL will
+ * return the same oversized body, so a retry would re-download it and spend the
+ * Chapter 8 budget on a decided result. Kept as a *separate* predicate rather
+ * than widened into `isOutboundPolicyFailure`, whose meaning is specifically
+ * "the address is not permitted" — a size overrun is a property of the
+ * response, not of the destination, and conflating the two would blur what
+ * Milestone 31's policy refusal means.
+ *
+ * This adds a stop condition of the same class as Chapter 8's 400/401/403/404
+ * ("retrying an identical request cannot change the outcome"). It never changes
+ * the retry *bound*.
+ */
+export const isNonRetryableOutboundFailure = (error: unknown): boolean =>
+  isOutboundPolicyFailure(error) ||
+  (error instanceof OutboundRequestError && error.reason === "RESPONSE_TOO_LARGE");
 
 /**
  * The DNS hook. Refuses the connection if **any** address the resolver returned
@@ -134,12 +157,71 @@ const guardedAgent = new Agent({
   lookup: guardedLookup as never
 });
 
+/**
+ * Accumulates a response body and refuses to buffer past a ceiling —
+ * Milestone 33.
+ *
+ * Before this, `safeHttpsRequest` pushed every chunk into an array and joined
+ * them at `end` with no limit at all. Two consequences, both reachable from a
+ * URL a tenant admin controls: the buffer grew until the container was killed,
+ * and past `buffer.constants.MAX_STRING_LENGTH` (~512 MiB) the joining
+ * `toString` threw `ERR_STRING_TOO_LONG` *inside the `end` listener* — outside
+ * the promise, where nothing could catch it — taking the process down.
+ *
+ * So the count happens per chunk, on arrival, and the caller destroys the
+ * response the moment `push` returns false. Checking after `Buffer.concat`
+ * would allocate the memory it was meant to prevent and still throw in a place
+ * with no handler.
+ *
+ * Shared with the suite's loopback transport so the production path and the
+ * tested path cannot drift on the one rule that keeps the process alive.
+ */
+export class BoundedBodyReader {
+  private readonly chunks: Buffer[] = [];
+
+  private totalBytes = 0;
+
+  public constructor(private readonly maxBytes: number) {}
+
+  /** @returns `false` once the ceiling is passed — the caller must stop the transfer. */
+  public push(chunk: Buffer): boolean {
+    this.totalBytes += chunk.length;
+
+    if (this.totalBytes > this.maxBytes) {
+      return false;
+    }
+
+    this.chunks.push(chunk);
+
+    return true;
+  }
+
+  public toBody(): string {
+    return Buffer.concat(this.chunks).toString("utf8");
+  }
+}
+
 export type SafeHttpsRequest = {
   url: string;
   method: string;
   headers?: Readonly<Record<string, string>>;
   body?: string | null;
   timeoutMs: number;
+  /**
+   * Hard ceiling on the response body this call will buffer — Milestone 33.
+   *
+   * Required, never defaulted: a default is a bound a new call site can forget
+   * it inherited, and every existing caller has a different legitimate ceiling
+   * (a whole OpenAPI document, an unread reachability probe, a JSON result
+   * bound for an OpenAI prompt). Each call site declares its own with its own
+   * recorded rationale, exactly as each already declares `timeoutMs`.
+   *
+   * Note that `timeoutMs` does **not** subsume this. `https.request({timeout})`
+   * is a socket *inactivity* timeout that every arriving byte resets, so a
+   * server trickling bytes indefinitely never trips it while the buffer grows.
+   * Size is the only bound on a slow, endless body.
+   */
+  maxResponseBytes: number;
   /**
    * Which outbound path this is, for operational logs. A fixed label — never a
    * URL, host or address, none of which the "identifiers only" rule admits.
@@ -227,9 +309,19 @@ export const safeHttpsRequest = async (input: SafeHttpsRequest): Promise<SafeHtt
           return;
         }
 
-        const chunks: Buffer[] = [];
+        const reader = new BoundedBodyReader(input.maxResponseBytes);
 
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("data", (chunk: Buffer) => {
+          if (reader.push(chunk)) {
+            return;
+          }
+
+          // Milestone 33. Fail first (which latches `settled`), then cut the
+          // transfer: the remaining bytes are never buffered, and the destroy's
+          // own error event is already a no-op by the time it arrives.
+          fail("RESPONSE_TOO_LARGE");
+          response.destroy();
+        });
 
         response.on("end", () => {
           if (settled) {
@@ -240,7 +332,7 @@ export const safeHttpsRequest = async (input: SafeHttpsRequest): Promise<SafeHtt
           resolve({
             status,
             contentType: response.headers["content-type"] ?? "",
-            body: Buffer.concat(chunks).toString("utf8")
+            body: reader.toBody()
           });
         });
 
