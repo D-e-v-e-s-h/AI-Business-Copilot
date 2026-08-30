@@ -1046,8 +1046,8 @@
         "type": 3
       },
       "seed": 488889699,
-      "version": 300,
-      "versionNonce": 165207394,
+      "version": 304,
+      "versionNonce": 1211752482,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1063,15 +1063,15 @@
           "type": "arrow"
         },
         {
-          "id": "kl7XY3MAeSlg5LfTDZl4r",
+          "id": "QxXdIi6rt-PpGlwaWOw52",
           "type": "arrow"
         },
         {
-          "id": "QxXdIi6rt-PpGlwaWOw52",
+          "id": "kl7XY3MAeSlg5LfTDZl4r",
           "type": "arrow"
         }
       ],
-      "updated": 1787778989307,
+      "updated": 1788071044127,
       "link": null,
       "locked": false
     },
@@ -1134,11 +1134,11 @@
       "index": "c0dt",
       "roundness": null,
       "seed": 1041036045,
-      "version": 422,
-      "versionNonce": 102580706,
+      "version": 424,
+      "versionNonce": 575347518,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599034085,
+      "updated": 1788071044129,
       "link": null,
       "locked": false,
       "points": [
@@ -1205,11 +1205,11 @@
       "index": "c0du",
       "roundness": null,
       "seed": 1047605955,
-      "version": 434,
-      "versionNonce": 904970878,
+      "version": 436,
+      "versionNonce": 587268990,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599029250,
+      "updated": 1788071044131,
       "link": null,
       "locked": false,
       "points": [
@@ -1261,8 +1261,8 @@
       "type": "rectangle",
       "x": 608.9900028945649,
       "y": 68829.68452709662,
-      "width": 586.2428794891912,
-      "height": 1836.783781412906,
+      "width": 697.0476266014875,
+      "height": 2534.6333106252628,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -1280,8 +1280,8 @@
         "type": 3
       },
       "seed": 2002248685,
-      "version": 1172,
-      "versionNonce": 183202430,
+      "version": 1342,
+      "versionNonce": 84291874,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1289,17 +1289,17 @@
           "type": "arrow"
         }
       ],
-      "updated": 1787599007002,
+      "updated": 1788071081554,
       "link": null,
       "locked": false
     },
     {
       "id": "L0uHyskxnOXMksB8_QyDV",
       "type": "text",
-      "x": 533.3873778633699,
-      "y": 68960.62345078276,
+      "x": 627.7396422676668,
+      "y": 68963.46433213042,
       "width": 679.2947126767112,
-      "height": 1686.3155593237602,
+      "height": 2388.947042375327,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#3bc9db",
@@ -1315,20 +1315,20 @@
       "index": "c0dv",
       "roundness": null,
       "seed": 43763235,
-      "version": 2140,
-      "versionNonce": 1890336098,
+      "version": 2385,
+      "versionNonce": 1968649186,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599007002,
+      "updated": 1788071105716,
       "link": null,
       "locked": false,
-      "text": "Cron Job\n    │\n    ▼\n           Get All Syncable Integrations (ACTIVE\n+ FAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                               │ Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
+      "text": "Cron Job\n    │\n    ▼\nGet All Syncable Integrations (ACTIVE +\nFAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n    ├── Hash Same\n    │      │\n    │      ▼\n    │  Tools present in Redis?\n    │      │\n    │      ├── Yes\n    │      │    │\n    │      │    ▼\n    │      │  Update lastSyncedAt\n    │      │    │\n    │      │    ▼\n    │      │   Stop\n    │      │\n    │      └── No\n    │           │\n    │           ▼\n    │     Generate LangGraph Tools\n    │           │\n    │           ▼\n    │     Store Tools (Redis + JSON cache)\n    │           │\n    │           ▼\n    │     Update lastSyncedAt\n    │           │\n    │           ▼\n    │          Stop\n    │\n    │\n    └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
       "fontSize": 28.105259322062672,
       "fontFamily": 5,
-      "textAlign": "center",
+      "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "Cron Job\n    │\n    ▼\n           Get All Syncable Integrations (ACTIVE + FAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n                     ├── Hash Same\n            │      │\n             │      ▼\n                               │ Update lastSyncedAt\n            │      │\n             │      ▼\n               │     Stop\n    │\n                         └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
+      "originalText": "Cron Job\n    │\n    ▼\nGet All Syncable Integrations (ACTIVE + FAILED)      \n    │\n    ▼\nDownload Swagger/OpenAPI\n    │\n    ▼\nValidate Swagger\n    │\n    ▼\nGenerate Swagger Hash\n    │\n    ▼\nCompare with Stored Hash\n    │\n    ├── Hash Same\n    │      │\n    │      ▼\n    │  Tools present in Redis?\n    │      │\n    │      ├── Yes\n    │      │    │\n    │      │    ▼\n    │      │  Update lastSyncedAt\n    │      │    │\n    │      │    ▼\n    │      │   Stop\n    │      │\n    │      └── No\n    │           │\n    │           ▼\n    │     Generate LangGraph Tools\n    │           │\n    │           ▼\n    │     Store Tools (Redis + JSON cache)\n    │           │\n    │           ▼\n    │     Update lastSyncedAt\n    │           │\n    │           ▼\n    │          Stop\n    │\n    │\n    └── Hash Changed\n           │\n           ▼\n    Generate LangGraph Tools\n           │\n           ▼\n    Store Tools (Redis + JSON cache)\n           │\n           ▼\n    Update Swagger Hash\n           │\n           ▼\n    Update lastSyncedAt\n           │\n           ▼\n    Create Activity Log\n           │\n           ▼\n    Create Notification\n           │\n           ▼\n          End",
       "autoResize": false,
       "lineHeight": 1.25
     },
@@ -1354,11 +1354,11 @@
       "index": "c0dw",
       "roundness": null,
       "seed": 296521795,
-      "version": 1033,
-      "versionNonce": 1833583038,
+      "version": 1061,
+      "versionNonce": 850665634,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599007002,
+      "updated": 1788071044124,
       "link": null,
       "locked": false,
       "text": "Swagger Change Detection\nFlow Diagram",
@@ -1376,8 +1376,8 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 2284.5785039091115,
-      "height": 545.353888092679,
+      "width": 2339.9661215591864,
+      "height": 543.2410557862895,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -1391,11 +1391,11 @@
       "index": "c0dx",
       "roundness": null,
       "seed": 353605357,
-      "version": 1034,
-      "versionNonce": 348274978,
+      "version": 1203,
+      "versionNonce": 1352781986,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599007002,
+      "updated": 1788071081705,
       "link": null,
       "locked": false,
       "points": [
@@ -1408,12 +1408,12 @@
           271.9574976977892
         ],
         [
-          2284.5785039091115,
+          2339.9661215591864,
           271.9574976977892
         ],
         [
-          2284.5785039091115,
-          545.353888092679
+          2339.9661215591864,
+          543.2410557862895
         ]
       ],
       "startBinding": {
@@ -1432,7 +1432,8 @@
           0.4998668296579543,
           -0.0030276330612168606
         ],
-        "focus": 0
+        "focus": 0,
+        "gap": null
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
@@ -1579,11 +1580,11 @@
       "index": "c0e4",
       "roundness": null,
       "seed": 1588150733,
-      "version": 543,
-      "versionNonce": 250388706,
+      "version": 545,
+      "versionNonce": 491774910,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599019056,
+      "updated": 1788071044132,
       "link": null,
       "locked": false,
       "points": [
@@ -1642,11 +1643,11 @@
       "index": "c0e5",
       "roundness": null,
       "seed": 1805904355,
-      "version": 871,
-      "versionNonce": 1088742562,
+      "version": 873,
+      "versionNonce": 1666759678,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787779059990,
+      "updated": 1788071044133,
       "link": null,
       "locked": false,
       "points": [
