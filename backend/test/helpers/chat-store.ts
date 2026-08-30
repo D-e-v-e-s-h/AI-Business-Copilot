@@ -63,6 +63,21 @@ export class InMemoryConversationRepository implements ConversationRepository {
     }
   }
 
+  /**
+   * Milestone 35. Mirrors the Firestore adapter: it writes exactly two fields
+   * and rejects a conversation that is not there, so a use-case test sees the
+   * same narrow-write behaviour the real repository has.
+   */
+  public async touch(conversationId: string, lastMessageAt: string): Promise<void> {
+    const existing = this.store.get(conversationId);
+
+    if (!existing) {
+      throw new Error(`Conversation ${conversationId} does not exist.`);
+    }
+
+    this.store.set(conversationId, { ...existing, lastMessageAt, updatedAt: lastMessageAt });
+  }
+
   public async save(conversation: Conversation): Promise<void> {
     this.store.set(conversation.conversationId, { ...conversation });
   }

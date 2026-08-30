@@ -10,7 +10,7 @@ import type {
   SalesTrendPoint,
   TopProduct
 } from "../entities/report.entity.js";
-import { TOP_PRODUCTS_LIMIT } from "../entities/report.entity.js";
+import { MAX_RENDERABLE_SECTION_ROWS, TOP_PRODUCTS_LIMIT } from "../entities/report.entity.js";
 import { resolvePath, resolveRows, toReportLabel, toReportNumber } from "./field-path.service.js";
 
 /**
@@ -25,6 +25,31 @@ import { resolvePath, resolveRows, toReportLabel, toReportNumber } from "./field
  */
 
 type TextualField = "label" | "name";
+
+/**
+ * Refuses a section that would render unbounded — Milestone 35.
+ *
+ * Applied to what a section *renders*, after any ranking or slicing has already
+ * decided its final rows, so Top 5 Products is never affected by the size of
+ * the catalogue it ranked.
+ *
+ * UNAVAILABLE rather than a shortened row set, by decision: the whole point of
+ * the Milestone 15 rule this preserves is that a chart or table drawn from part
+ * of the data misrepresents the business, and a trimmed low-stock list would
+ * understate a real problem rather than merely showing less of it. The reason
+ * text is internal diagnostic only — like every other reason here, it is
+ * rendered nowhere and never reaches OpenAI.
+ */
+const withinRenderableLimit = <TRow>(section: ReportSectionData<TRow>): ReportSectionData<TRow> => {
+  if (section.status === "UNAVAILABLE" || section.rows.length <= MAX_RENDERABLE_SECTION_ROWS) {
+    return section;
+  }
+
+  return {
+    status: "UNAVAILABLE",
+    reason: `The section returned ${section.rows.length} rows, above the ${MAX_RENDERABLE_SECTION_ROWS}-row rendering limit.`
+  };
+};
 
 const normalizePairs = <TRow>(
   response: unknown,
@@ -76,19 +101,23 @@ export const normalizeSalesTrend = (
   response: unknown,
   mapping: LabelValueFieldMapping
 ): ReportSectionData<SalesTrendPoint> =>
-  normalizePairs(response, mapping.labelField, mapping.valueField, "label", "value", (label, value) => ({
-    label,
-    value
-  }));
+  withinRenderableLimit(
+    normalizePairs(response, mapping.labelField, mapping.valueField, "label", "value", (label, value) => ({
+      label,
+      value
+    }))
+  );
 
 export const normalizeCategoryWiseSales = (
   response: unknown,
   mapping: LabelValueFieldMapping
 ): ReportSectionData<CategorySalesSlice> =>
-  normalizePairs(response, mapping.labelField, mapping.valueField, "label", "value", (label, value) => ({
-    label,
-    value
-  }));
+  withinRenderableLimit(
+    normalizePairs(response, mapping.labelField, mapping.valueField, "label", "value", (label, value) => ({
+      label,
+      value
+    }))
+  );
 
 /**
  * "Top 5 Products", per Architecture_Design.excalidraw: normalize using
@@ -119,15 +148,24 @@ export const normalizeTopProducts = (
 
   const ranked = [...normalized.rows].sort((a, b) => b.value - a.value);
 
-  return { status: "AVAILABLE", rows: ranked.slice(0, TOP_PRODUCTS_LIMIT) };
+  // Applied after the slice, so a large catalogue still ranks: what this
+  // section renders is always at most TOP_PRODUCTS_LIMIT rows.
+  return withinRenderableLimit({ status: "AVAILABLE", rows: ranked.slice(0, TOP_PRODUCTS_LIMIT) });
 };
 
-/** No limit is defined for low stock products, so every returned row is kept. */
+/**
+ * No business limit is defined for low stock products, so every returned row is
+ * kept — up to MAX_RENDERABLE_SECTION_ROWS, past which the section is refused
+ * rather than trimmed. A shortened low-stock list would understate a real
+ * problem, which is worse than reporting no list at all.
+ */
 export const normalizeLowStockProducts = (
   response: unknown,
   mapping: NameStockFieldMapping
 ): ReportSectionData<LowStockProduct> =>
-  normalizePairs(response, mapping.nameField, mapping.stockField, "name", "stock", (name, stock) => ({
-    name,
-    stock
-  }));
+  withinRenderableLimit(
+    normalizePairs(response, mapping.nameField, mapping.stockField, "name", "stock", (name, stock) => ({
+      name,
+      stock
+    }))
+  );

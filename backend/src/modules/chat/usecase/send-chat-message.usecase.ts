@@ -223,7 +223,12 @@ export class SendChatMessageUseCase {
     return message;
   }
 
+  /**
+   * Milestone 35. `touch`, not `save`: `conversation` was read before the
+   * workflow ran, and writing it back whole would revert a rename or an archive
+   * that landed during the turn. Only the two fields a turn owns are written.
+   */
   private async updateConversation(conversation: Conversation, lastMessageAt: string): Promise<void> {
-    await this.conversationRepository.save({ ...conversation, lastMessageAt, updatedAt: lastMessageAt });
+    await this.conversationRepository.touch(conversation.conversationId, lastMessageAt);
   }
 }

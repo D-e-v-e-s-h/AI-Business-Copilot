@@ -128,6 +128,19 @@ class FakeCollection {
       set: async (data: Record<string, unknown>): Promise<void> => {
         this.documents.set(id, clone(data));
       },
+      // Milestone 35: a field-level write that merges into the existing
+      // document and leaves every other field alone — which is the property
+      // the conversation `touch` relies on. Firestore rejects an update to a
+      // missing document rather than creating one, and so does this.
+      update: async (data: Record<string, unknown>): Promise<void> => {
+        const existing = this.documents.get(id);
+
+        if (existing === undefined) {
+          throw new Error(`No document to update: ${id}`);
+        }
+
+        this.documents.set(id, { ...clone(existing), ...clone(data) });
+      },
       get: async () => {
         const data = this.documents.get(id);
 

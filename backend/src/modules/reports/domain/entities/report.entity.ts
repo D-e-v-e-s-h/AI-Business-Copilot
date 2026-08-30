@@ -10,6 +10,37 @@ import type { ReportSectionKey } from "../../../report-settings/domain/entities/
  */
 export const TOP_PRODUCTS_LIMIT = 5;
 
+/**
+ * The most rows a section may carry into the chart and PDF renderers —
+ * Milestone 35.
+ *
+ * This is a **rendering** bound, not a business rule. Milestone 33 capped what
+ * one tool response may buffer (2 MB) and what may reach an OpenAI prompt
+ * (128 KB), but neither bounds this path: a permitted 2 MB response can still
+ * normalize to tens of thousands of rows, which become that many Chart.js
+ * labels on a fixed-size canvas and that many PDFKit table rows — an illegible
+ * chart, a PDF of thousands of pages, and the work to build both, in a worker
+ * running at up to the configured concurrency.
+ *
+ * A section past this threshold is marked UNAVAILABLE rather than shortened.
+ * That is the deliberate choice: Milestone 15 established that "a bar or pie
+ * chart drawn from a silently shortened dataset would misrepresent the
+ * business", and a truncated low-stock table would understate a real problem.
+ * Refusing the section says "no data available" — which is honest — where
+ * trimming it would say something false about the business.
+ *
+ * One thousand is far above any legitimate section (a year of daily sales
+ * points is 365; category counts are dozens; a low-stock list is at most
+ * hundreds) and far below anything that renders sensibly, so it can only be
+ * reached by a response that was never going to produce a usable report.
+ *
+ * It deliberately does **not** constrain Top 5 Products, whose ranking legally
+ * reads a whole product catalogue and whose rendered output is always
+ * TOP_PRODUCTS_LIMIT rows — the limit is applied to what a section renders,
+ * not to what it read.
+ */
+export const MAX_RENDERABLE_SECTION_ROWS = 1_000;
+
 /** 📈 Sales Trend (Bar Chart). */
 export type SalesTrendPoint = { label: string; value: number };
 

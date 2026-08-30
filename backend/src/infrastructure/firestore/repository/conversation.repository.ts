@@ -23,6 +23,8 @@ export interface ConversationFirestoreQuerySnapshot {
 
 export interface ConversationFirestoreDocumentRef {
   set(data: Record<string, unknown>): Promise<unknown>;
+  /** Milestone 35 — writes only the named fields, leaving the rest of the document alone. */
+  update(data: Record<string, unknown>): Promise<unknown>;
   get(): Promise<ConversationFirestoreDocumentSnapshot>;
 }
 
@@ -64,6 +66,20 @@ export class FirestoreConversationRepository implements ConversationRepository {
 
   public async save(conversation: Conversation): Promise<void> {
     await this.firestoreClient.collection(CONVERSATIONS_COLLECTION).doc(conversation.conversationId).set({ ...conversation });
+  }
+
+  /**
+   * `update`, not `set`: a chat turn must not write back fields it read before
+   * the workflow ran. Firestore rejects an update to a missing document, which
+   * is the behaviour wanted here — the caller has already resolved the
+   * conversation, so a missing one is a real fault rather than something to
+   * silently recreate.
+   */
+  public async touch(conversationId: string, lastMessageAt: string): Promise<void> {
+    await this.firestoreClient
+      .collection(CONVERSATIONS_COLLECTION)
+      .doc(conversationId)
+      .update({ lastMessageAt, updatedAt: lastMessageAt });
   }
 
   public async findById(owner: ConversationOwner, conversationId: string): Promise<Conversation | null> {

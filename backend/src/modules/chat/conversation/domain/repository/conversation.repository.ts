@@ -26,8 +26,23 @@ export type ListConversationsResult = {
 };
 
 export interface ConversationRepository {
-  /** Upsert — used for both creation and every subsequent status/title/lastMessageAt change. */
+  /** Upsert — used for creation and for owner-initiated title/status changes. */
   save(conversation: Conversation): Promise<void>;
+
+  /**
+   * Writes `lastMessageAt`/`updatedAt` and nothing else — Milestone 35.
+   *
+   * A chat turn reads its conversation, then spends seconds to minutes in the
+   * workflow before recording when the last message arrived. Writing the whole
+   * document back at that point replays a snapshot taken before the turn began,
+   * so a rename or an archive that landed meanwhile is silently reverted — a
+   * lost update, not merely a stale timestamp.
+   *
+   * A field-level update rather than a transaction: these two fields are the
+   * only ones a turn has any business changing, so narrowing the write removes
+   * the conflict entirely instead of detecting and retrying it.
+   */
+  touch(conversationId: string, lastMessageAt: string): Promise<void>;
 
   /** Null when it does not exist, belongs to another owner, or is soft-deleted. */
   findById(owner: ConversationOwner, conversationId: string): Promise<Conversation | null>;
