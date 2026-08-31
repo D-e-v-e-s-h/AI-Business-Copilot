@@ -1,6 +1,6 @@
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreAiRoleRepository } from "../../infrastructure/firestore/repository/ai-role.repository.js";
-import { redis } from "../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../infrastructure/redis/client.js";
 import { RedisPermissionCacheInvalidator } from "../../infrastructure/redis/permission-cache.repository.js";
 import type { PermissionCacheInvalidator } from "../ai-permissions/domain/ports/permission-cache-invalidator.js";
 import type { AiRoleRepository } from "./domain/repository/ai-role.repository.js";
@@ -32,7 +32,7 @@ const getAiRoleRepository = (): AiRoleRepository => {
  * key, so there is one adapter and one definition of the key.
  */
 export const getPermissionCacheInvalidator = (): PermissionCacheInvalidator => {
-  cacheInvalidator ??= new RedisPermissionCacheInvalidator(redis);
+  cacheInvalidator ??= new RedisPermissionCacheInvalidator(cacheRedis);
 
   return cacheInvalidator;
 };

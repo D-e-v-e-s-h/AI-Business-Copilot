@@ -1,6 +1,6 @@
 import { Queue, Worker, type Processor } from "bullmq";
 
-import { redis } from "../redis/client.js";
+import { queueRedis } from "../redis/client.js";
 import {
   REPORT_QUEUE_NAME,
   REPORT_SCHEDULER_QUEUE_NAME
@@ -11,13 +11,18 @@ import {
 } from "./swagger-sync-queue.js";
 
 /**
- * BullMQ runs on the application's existing Redis connection rather than a
- * second Redis system, as required by the frozen stack ("Redis: cache, BullMQ
- * infrastructure, generated tools, and tool registry"). The shared client is
- * already configured with `maxRetriesPerRequest: null`, which BullMQ requires;
- * BullMQ duplicates the connection itself for its blocking operations.
+ * BullMQ runs against the application's own Redis rather than a second Redis
+ * system, as required by the frozen stack ("Redis: cache, BullMQ
+ * infrastructure, generated tools, and tool registry").
+ *
+ * `queueRedis` is the connection configured for BullMQ's requirements —
+ * `maxRetriesPerRequest: null`, no command timeout — and Milestone 36 left it
+ * exactly as it was; BullMQ duplicates it itself for its blocking operations.
+ * What changed is that everything on the *request* path moved off it and onto
+ * `cacheRedis`, which is allowed to fail. This file is the only consumer of
+ * `queueRedis`, and it must stay that way: see `config/redis.ts`.
  */
-const connection = redis;
+const connection = queueRedis;
 
 let reportQueue: Queue | undefined;
 let schedulerQueue: Queue | undefined;

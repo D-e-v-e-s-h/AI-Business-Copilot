@@ -1,6 +1,6 @@
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreNotificationRecipientRepository } from "../../infrastructure/firestore/repository/notification-recipient.repository.js";
-import { redis } from "../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../infrastructure/redis/client.js";
 import { RedisRecipientObservationThrottle } from "../../infrastructure/redis/recipient-observation.repository.js";
 import { getCheckPermissionUseCase } from "../ai-permissions/index.js";
 import type { NotificationRecipientObserver } from "./domain/ports/notification-recipient-observer.js";
@@ -38,7 +38,7 @@ const getNotificationRecipientRepository = (): NotificationRecipientRepository =
 export const getNotificationRecipientObserver = (): NotificationRecipientObserver => {
   observer ??= new RecordNotificationRecipientUseCase(
     getNotificationRecipientRepository(),
-    new RedisRecipientObservationThrottle(redis)
+    new RedisRecipientObservationThrottle(cacheRedis)
   );
 
   return observer;

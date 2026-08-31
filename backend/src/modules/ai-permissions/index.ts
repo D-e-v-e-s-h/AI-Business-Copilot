@@ -1,7 +1,7 @@
 import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreAiPermissionRepository } from "../../infrastructure/firestore/repository/ai-permission.repository.js";
 import { FirestorePermissionRepository } from "../../infrastructure/firestore/repository/permission.repository.js";
-import { redis } from "../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../infrastructure/redis/client.js";
 import { CachedPermissionRepository } from "../../infrastructure/redis/permission-cache.repository.js";
 import { getGetAiRoleUseCase, getPermissionCacheInvalidator } from "../ai-roles/index.js";
 import type { AiPermissionRepository } from "./domain/repository/ai-permission.repository.js";
@@ -21,7 +21,7 @@ let aiPermissionRepository: AiPermissionRepository | undefined;
  */
 export const getCheckPermissionUseCase = (): PermissionChecker => {
   checkPermissionUseCase ??= new CheckPermissionUseCase(
-    new CachedPermissionRepository(new FirestorePermissionRepository(firestore), redis)
+    new CachedPermissionRepository(new FirestorePermissionRepository(firestore), cacheRedis)
   );
 
   return checkPermissionUseCase;

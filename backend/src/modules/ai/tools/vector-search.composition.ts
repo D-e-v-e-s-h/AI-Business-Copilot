@@ -1,7 +1,7 @@
 import { env } from "../../../config/env.js";
 import { getOpenAiClient } from "../../../infrastructure/llm/openai-client.js";
 import { OpenAiToolEmbedder } from "../../../infrastructure/llm/openai-tool-embedder.js";
-import { redis } from "../../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../../infrastructure/redis/client.js";
 import { RedisToolVectorRepository } from "../../../infrastructure/redis/tool-vector.repository.js";
 import type { ToolEmbedder } from "./domain/ports/tool-embedder.js";
 import type { ToolVectorSearchPort } from "./domain/ports/tool-vector-search.js";
@@ -30,7 +30,7 @@ let toolEmbedder: ToolEmbedder | undefined;
 let toolVectorSearch: ToolVectorSearchPort | undefined;
 
 export const getToolVectorRepository = (): ToolVectorRepository => {
-  toolVectorRepository ??= new RedisToolVectorRepository(redis);
+  toolVectorRepository ??= new RedisToolVectorRepository(cacheRedis);
 
   return toolVectorRepository;
 };

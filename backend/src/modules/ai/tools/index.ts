@@ -1,5 +1,5 @@
 import { HttpToolExecutor } from "../../../infrastructure/api-client/http-tool-executor.js";
-import { redis } from "../../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../../infrastructure/redis/client.js";
 import { RedisToolRegistryRepository } from "../../../infrastructure/redis/tool-registry.repository.js";
 import { getGetIntegrationUseCase } from "../../integrations/index.js";
 import type { ToolExecutorPort } from "./domain/ports/tool-executor.js";
@@ -23,7 +23,7 @@ let toolExecutor: ToolExecutorPort | undefined;
  * repository instance).
  */
 const getToolRegistryRepository = (): ToolRegistryRepository => {
-  toolRegistryRepository ??= new RedisToolRegistryRepository(redis);
+  toolRegistryRepository ??= new RedisToolRegistryRepository(cacheRedis);
 
   return toolRegistryRepository;
 };

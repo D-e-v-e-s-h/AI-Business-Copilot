@@ -6,7 +6,7 @@ import { firestore } from "../../infrastructure/firestore/client.js";
 import { FirestoreIntegrationRepository } from "../../infrastructure/firestore/repository/integration.repository.js";
 import { getSwaggerSyncQueue } from "../../infrastructure/queue/client.js";
 import { BullMqSwaggerSyncQueue } from "../../infrastructure/queue/swagger-sync-queue.js";
-import { redis } from "../../infrastructure/redis/client.js";
+import { cacheRedis } from "../../infrastructure/redis/client.js";
 import { RedisToolCacheRepository } from "../../infrastructure/redis/tool-cache.repository.js";
 import { getActivityLogger } from "../activity-logs/index.js";
 import { getToolVectorSearch } from "../ai/tools/vector-search.composition.js";
@@ -68,7 +68,7 @@ const getSwaggerFetcher = (): SwaggerFetcher => {
 };
 
 const getToolCacheRepository = (): ToolCacheRepository => {
-  toolCacheRepository ??= new RedisToolCacheRepository(redis);
+  toolCacheRepository ??= new RedisToolCacheRepository(cacheRedis);
 
   return toolCacheRepository;
 };

@@ -51,7 +51,7 @@ let counter: RateLimitCounter | undefined;
  * Redis connection — the composition-root convention every module follows.
  */
 export const getRateLimitCounter = async (): Promise<RateLimitCounter> => {
-  counter ??= new RedisFixedWindowRateLimitCounter((await import("./client.js")).redis);
+  counter ??= new RedisFixedWindowRateLimitCounter((await import("./client.js")).cacheRedis);
 
   return counter;
 };
