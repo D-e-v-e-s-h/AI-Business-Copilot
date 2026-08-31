@@ -912,8 +912,8 @@
       "type": "rectangle",
       "x": -2832.0309756178412,
       "y": 68826.76297515389,
-      "width": 644.9848093078658,
-      "height": 2426.961576693575,
+      "width": 668.7301196414974,
+      "height": 2604.4299597811782,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -931,8 +931,8 @@
         "type": 3
       },
       "seed": 118122051,
-      "version": 1034,
-      "versionNonce": 1686605986,
+      "version": 1094,
+      "versionNonce": 10956861,
       "isDeleted": false,
       "boundElements": [
         {
@@ -940,17 +940,17 @@
           "type": "arrow"
         }
       ],
-      "updated": 1787599029250,
+      "updated": 1788192421559,
       "link": null,
       "locked": false
     },
     {
       "id": "UWFAWQLYqPzNin6L5cCXC",
       "type": "text",
-      "x": -2802.5582434881994,
+      "x": -2841.134812091715,
       "y": 68921.68236440235,
-      "width": 590.9771728515625,
-      "height": 2307.5260239602517,
+      "width": 668.1303100585938,
+      "height": 2504.5099528349074,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#99e9f2",
@@ -966,20 +966,20 @@
       "index": "c0dm",
       "roundness": null,
       "seed": 1936440717,
-      "version": 830,
-      "versionNonce": 1508885182,
+      "version": 972,
+      "versionNonce": 1410799325,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787599029250,
+      "updated": 1788192407205,
       "link": null,
       "locked": false,
-      "text": "   User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/chat/applications/:applicationId/messages\n   │\n   ▼\nChat Controller\n   │\n   ▼\nChat Service\n   │\n   ▼\nIs this the first message?\n   │\n            ├── YES\n          │      │\n           │      ▼\n                              │  Create Conversation\n   │\n           └── NO\n          │\n          ▼\nContinue Existing Conversation\n   │\n   ▼\nSave User Message (Firestore)\n   │\n   ▼\nLangGraph\n   │\n   ▼\nAnalyze User Intent\n   │\n   ▼\nTool Required?\n   │\n          ├── NO\n          │      │\n           │      ▼\n               │   OpenAI\n   │\n            └── YES\n          │\n          ▼\nLoad Generated Tools (Redis)\n          │\n          ▼\nSelect Appropriate Tool\n          │\n          ▼\nAPI Client\n          │\n          ▼\nMain Application API\n          │\n          ▼\nReceive Business Data\n          │\n          ▼\nOpenAI\n          │\n          ▼\nGenerate Human-Friendly Response\n   │\n   ▼\nSave AI Message (Firestore)\n   │\n   ▼\nUpdate Conversation\n(lastMessageAt)\n   │\n   ▼\nReturn Response\n   │\n   ▼\nFrontend\n   │\n   ▼\nUser",
+      "text": "   User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/chat/applications/:applicationId/messages\n   │\n   ▼\nChat Controller\n   │\n   ▼\nChat Service\n   │\n   ▼\nIs this the first message?\n   │\n            ├── YES\n          │      │\n           │      ▼\n                              │  Create Conversation\n   │\n           └── NO\n          │\n          ▼\nContinue Existing Conversation\n   │\n   ▼\nSave User Message (Firestore)\n   │\n   ▼\nLangGraph\n   │\n   ▼\nAnalyze User Intent\n   │\n   ▼\nTool Required?\n   │\n          ├── NO\n          │      │\n           │      ▼\n               │   OpenAI\n   │\n            └── YES\n          │\n          ▼\nLoad Generated Tools (Redis)\n          │\n          ▼\nSelect Appropriate Tool\n          │\n          ▼\nAPI Client\n          │\n          ▼\nMain Application API\n          │\n          ▼\nReceive Business Data\n          │\n          ▼\nOpenAI\n          │\n          ▼\nGenerate Human-Friendly Response\n│\n                           ├── Deadline Exceeded\n          │        │\n          │        ▼\n                                    │   Save AI Message (FAILED)\n          │        │\n          │        ▼\n           │       504\n▼\nSave AI Message (Firestore)\n   │\n   ▼\nUpdate Conversation\n(lastMessageAt)\n   │\n   ▼\nReturn Response\n   │\n   ▼\nFrontend\n   │\n   ▼\nUser",
       "fontSize": 22.512449014246357,
       "fontFamily": 5,
       "textAlign": "center",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "   User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/chat/applications/:applicationId/messages\n   │\n   ▼\nChat Controller\n   │\n   ▼\nChat Service\n   │\n   ▼\nIs this the first message?\n   │\n            ├── YES\n          │      │\n           │      ▼\n                              │  Create Conversation\n   │\n           └── NO\n          │\n          ▼\nContinue Existing Conversation\n   │\n   ▼\nSave User Message (Firestore)\n   │\n   ▼\nLangGraph\n   │\n   ▼\nAnalyze User Intent\n   │\n   ▼\nTool Required?\n   │\n          ├── NO\n          │      │\n           │      ▼\n               │   OpenAI\n   │\n            └── YES\n          │\n          ▼\nLoad Generated Tools (Redis)\n          │\n          ▼\nSelect Appropriate Tool\n          │\n          ▼\nAPI Client\n          │\n          ▼\nMain Application API\n          │\n          ▼\nReceive Business Data\n          │\n          ▼\nOpenAI\n          │\n          ▼\nGenerate Human-Friendly Response\n   │\n   ▼\nSave AI Message (Firestore)\n   │\n   ▼\nUpdate Conversation\n(lastMessageAt)\n   │\n   ▼\nReturn Response\n   │\n   ▼\nFrontend\n   │\n   ▼\nUser",
+      "originalText": "   User\n   │\n   ▼\nFrontend\n   │\n   ▼\nPOST /api/chat/applications/:applicationId/messages\n   │\n   ▼\nChat Controller\n   │\n   ▼\nChat Service\n   │\n   ▼\nIs this the first message?\n   │\n            ├── YES\n          │      │\n           │      ▼\n                              │  Create Conversation\n   │\n           └── NO\n          │\n          ▼\nContinue Existing Conversation\n   │\n   ▼\nSave User Message (Firestore)\n   │\n   ▼\nLangGraph\n   │\n   ▼\nAnalyze User Intent\n   │\n   ▼\nTool Required?\n   │\n          ├── NO\n          │      │\n           │      ▼\n               │   OpenAI\n   │\n            └── YES\n          │\n          ▼\nLoad Generated Tools (Redis)\n          │\n          ▼\nSelect Appropriate Tool\n          │\n          ▼\nAPI Client\n          │\n          ▼\nMain Application API\n          │\n          ▼\nReceive Business Data\n          │\n          ▼\nOpenAI\n          │\n          ▼\nGenerate Human-Friendly Response\n│\n                           ├── Deadline Exceeded\n          │        │\n          │        ▼\n                                    │   Save AI Message (FAILED)\n          │        │\n          │        ▼\n           │       504\n▼\nSave AI Message (Firestore)\n   │\n   ▼\nUpdate Conversation\n(lastMessageAt)\n   │\n   ▼\nReturn Response\n   │\n   ▼\nFrontend\n   │\n   ▼\nUser",
       "autoResize": true,
       "lineHeight": 1.25
     },
@@ -1190,8 +1190,8 @@
       "type": "arrow",
       "x": -1382.5451314347342,
       "y": 68278.76953170102,
-      "width": 1127.08804727718,
-      "height": 541.3709010924504,
+      "width": 1115.2188751231488,
+      "height": 540.8866363657435,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#3bc9db",
@@ -1205,11 +1205,11 @@
       "index": "c0du",
       "roundness": null,
       "seed": 1047605955,
-      "version": 436,
-      "versionNonce": 587268990,
+      "version": 496,
+      "versionNonce": 1546657949,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1788071044131,
+      "updated": 1788192421560,
       "link": null,
       "locked": false,
       "points": [
@@ -1222,12 +1222,12 @@
           270.49672172643477
         ],
         [
-          -1127.08804727718,
+          -1115.2188751231488,
           270.49672172643477
         ],
         [
-          -1127.08804727718,
-          541.3709010924504
+          -1115.2188751231488,
+          540.8866363657435
         ]
       ],
       "startBinding": {
@@ -1246,7 +1246,8 @@
           0.4998533178663422,
           -0.0027287380336064853
         ],
-        "focus": 0
+        "focus": 0,
+        "gap": null
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
@@ -1883,7 +1884,7 @@
       "roughness": 0,
       "opacity": 100,
       "groupIds": [
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jA4",
@@ -1891,11 +1892,11 @@
         "type": 3
       },
       "seed": 962402540,
-      "version": 568,
-      "versionNonce": 867018494,
+      "version": 611,
+      "versionNonce": 1316233523,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -1916,7 +1917,7 @@
       "opacity": 100,
       "groupIds": [
         "kBcG9wu3cK3oIlIhtihBF",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jA8",
@@ -1924,11 +1925,11 @@
         "type": 3
       },
       "seed": 324457044,
-      "version": 276,
-      "versionNonce": 1201411902,
+      "version": 307,
+      "versionNonce": 457179005,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -1949,17 +1950,17 @@
       "opacity": 100,
       "groupIds": [
         "kBcG9wu3cK3oIlIhtihBF",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAC",
       "roundness": null,
       "seed": 923451116,
-      "version": 459,
-      "versionNonce": 1825734526,
+      "version": 490,
+      "versionNonce": 945783507,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "One common response format:\nFor success:\n{\n  \"success\": true,\n  \"message\": \"Integration created successfully\",\n  \"data\": {\n    \"integrationId\": \"int_001\"\n  }\n}\nFor error:\n{\n  \"success\": false,\n  \"message\": \"Invalid Swagger URL\",\n  \"error\": {\n    \"code\": \"INVALID_SWAGGER_URL\"\n  }\n}",
@@ -1989,17 +1990,17 @@
       "opacity": 100,
       "groupIds": [
         "kBcG9wu3cK3oIlIhtihBF",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAG",
       "roundness": null,
       "seed": 425323372,
-      "version": 430,
-      "versionNonce": 663871422,
+      "version": 461,
+      "versionNonce": 560793565,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Standard API Response Format",
@@ -2029,7 +2030,7 @@
       "opacity": 100,
       "groupIds": [
         "tRWtkssQvBdpX_krJR2vI",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAK",
@@ -2037,11 +2038,11 @@
         "type": 3
       },
       "seed": 481058412,
-      "version": 379,
-      "versionNonce": 1274755070,
+      "version": 410,
+      "versionNonce": 1034793075,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -2062,17 +2063,17 @@
       "opacity": 100,
       "groupIds": [
         "tRWtkssQvBdpX_krJR2vI",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAO",
       "roundness": null,
       "seed": 243169260,
-      "version": 343,
-      "versionNonce": 34572350,
+      "version": 374,
+      "versionNonce": 26870845,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Pagination",
@@ -2102,17 +2103,17 @@
       "opacity": 100,
       "groupIds": [
         "tRWtkssQvBdpX_krJR2vI",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAV",
       "roundness": null,
       "seed": 1174399724,
-      "version": 377,
-      "versionNonce": 1236258942,
+      "version": 408,
+      "versionNonce": 2435603,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Some APIs will return lists, for them we'll use\nquery-parameter pagination as the standard for all.",
@@ -2142,17 +2143,17 @@
       "opacity": 100,
       "groupIds": [
         "tRWtkssQvBdpX_krJR2vI",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAZ",
       "roundness": null,
       "seed": 2072622804,
-      "version": 404,
-      "versionNonce": 2124222654,
+      "version": 435,
+      "versionNonce": 1604875421,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "All list APIs will use query-parameter pagination:\nGET /api/conversations?page=1&limit=20\n\nStandard response:\n{\n  \"success\": true,\n  \"message\": \"Conversations fetched successfully\",\n  \"data\": [],\n  \"pagination\": {\n    \"page\": 1,\n    \"limit\": 20,\n    \"total\": 125,\n    \"totalPages\": 7\n  }\n}",
@@ -2168,10 +2169,10 @@
     {
       "id": "di4_2k5zlko0fDEAEYofs",
       "type": "rectangle",
-      "x": -1104.4813584227977,
-      "y": 84356.33115809772,
-      "width": 1471.842806151085,
-      "height": 469.65812424971955,
+      "x": -1283.544926538032,
+      "y": 84329.12717860553,
+      "width": 1730.1933805422718,
+      "height": 538.6147282536258,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#ebfbee",
@@ -2181,8 +2182,8 @@
       "roughness": 0,
       "opacity": 100,
       "groupIds": [
-        "JCb-qvpJZk8vm5AXQ-uAj",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "YDd9oDodRUcetoKRFII4U",
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAd",
@@ -2190,21 +2191,21 @@
         "type": 3
       },
       "seed": 538187988,
-      "version": 224,
-      "versionNonce": 1551386878,
+      "version": 418,
+      "versionNonce": 616329139,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
     {
       "id": "sRr4AusrOWR4H8tfVJ7YG",
       "type": "text",
-      "x": -1090.1879885834574,
-      "y": 84437.59811503663,
-      "width": 1380.9241943359375,
-      "height": 450,
+      "x": -1269.2515566986917,
+      "y": 84407.39413554444,
+      "width": 1714.3896484375,
+      "height": 445.81489477974964,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "#fff9db",
@@ -2214,35 +2215,35 @@
       "roughness": 0,
       "opacity": 100,
       "groupIds": [
-        "JCb-qvpJZk8vm5AXQ-uAj",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "YDd9oDodRUcetoKRFII4U",
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAh",
       "roundness": null,
       "seed": 1679441132,
-      "version": 527,
-      "versionNonce": 521532270,
+      "version": 778,
+      "versionNonce": 429833501,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787931000000,
+      "updated": 1788194001208,
       "link": null,
       "locked": false,
-      "text": "| Status   | Code                                  | Meaning                             |\n| -------    | -----------------------                 | ------------------------------       |\n| **400** | `VALIDATION_ERROR`            | Invalid request data            |\n| **401**  | `UNAUTHORIZED`                 | Missing/invalid authentication |\n| **403**  | `FORBIDDEN`                      | User lacks permission           |\n| **404**  | `NOT_FOUND`                      | Resource doesn't exist        |\n| **409**  | `CONFLICT`                         | Resource/state conflict       |\n| **429**  | `RATE_LIMITED`                     | Too many requests             |\n| **500**  | `INTERNAL_SERVER_ERROR`  | Unexpected server error       |\n",
-      "fontSize": 36,
+      "text": "| Status   | Code                                  | Meaning                                                    |\n| -------    | -----------------------                 | ------------------------------                              |\n| **400** | `VALIDATION_ERROR`            | Invalid request data                                   |\n| **401**  | `UNAUTHORIZED`                 | Missing/invalid authentication                        |\n| **403**  | `FORBIDDEN`                      | User lacks permission                                  |\n| **404**  | `NOT_FOUND`                      | Resource doesn't exist                               |\n| **409**  | `CONFLICT`                         | Resource/state conflict                              |\n| **429**  | `RATE_LIMITED`                     | Too many requests                                |\n| **500**  | `INTERNAL_SERVER_ERROR`  | Unexpected server error                              |\n| **504**  | `GATEWAY_TIMEOUT`             | AI workflow exceeded the chat request deadline|",
+      "fontSize": 35.66519158237997,
       "fontFamily": 5,
       "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "| Status   | Code                                  | Meaning                             |\n| -------    | -----------------------                 | ------------------------------       |\n| **400** | `VALIDATION_ERROR`            | Invalid request data            |\n| **401**  | `UNAUTHORIZED`                 | Missing/invalid authentication |\n| **403**  | `FORBIDDEN`                      | User lacks permission           |\n| **404**  | `NOT_FOUND`                      | Resource doesn't exist        |\n| **409**  | `CONFLICT`                         | Resource/state conflict       |\n| **429**  | `RATE_LIMITED`                     | Too many requests             |\n| **500**  | `INTERNAL_SERVER_ERROR`  | Unexpected server error       |\n",
+      "originalText": "| Status   | Code                                  | Meaning                                                    |\n| -------    | -----------------------                 | ------------------------------                              |\n| **400** | `VALIDATION_ERROR`            | Invalid request data                                   |\n| **401**  | `UNAUTHORIZED`                 | Missing/invalid authentication                        |\n| **403**  | `FORBIDDEN`                      | User lacks permission                                  |\n| **404**  | `NOT_FOUND`                      | Resource doesn't exist                               |\n| **409**  | `CONFLICT`                         | Resource/state conflict                              |\n| **429**  | `RATE_LIMITED`                     | Too many requests                                |\n| **500**  | `INTERNAL_SERVER_ERROR`  | Unexpected server error                              |\n| **504**  | `GATEWAY_TIMEOUT`             | AI workflow exceeded the chat request deadline|",
       "autoResize": true,
       "lineHeight": 1.25
     },
     {
       "id": "XMNRBLPLH63goC5Cybu-T",
       "type": "text",
-      "x": -1088.4086793625725,
-      "y": 84373.28732919286,
+      "x": -1267.4722474778068,
+      "y": 84346.08334970067,
       "width": 555.4116184458305,
       "height": 64.69108841227715,
       "angle": 0,
@@ -2254,18 +2255,18 @@
       "roughness": 0,
       "opacity": 100,
       "groupIds": [
-        "JCb-qvpJZk8vm5AXQ-uAj",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "YDd9oDodRUcetoKRFII4U",
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAl",
       "roundness": null,
       "seed": 262286932,
-      "version": 492,
-      "versionNonce": 2027725182,
+      "version": 622,
+      "versionNonce": 1838809427,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Standard Error Codes",
@@ -2295,17 +2296,17 @@
       "opacity": 100,
       "groupIds": [
         "uxhYh2LgiygwfOjFDjIfH",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAp",
       "roundness": null,
       "seed": 177372140,
-      "version": 279,
-      "versionNonce": 839369150,
+      "version": 310,
+      "versionNonce": 1375711581,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "DTOs, Request/Response Models & Validation",
@@ -2335,7 +2336,7 @@
       "opacity": 100,
       "groupIds": [
         "uxhYh2LgiygwfOjFDjIfH",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jAt",
@@ -2343,11 +2344,11 @@
         "type": 2
       },
       "seed": 1837976428,
-      "version": 440,
-      "versionNonce": 291822078,
+      "version": 471,
+      "versionNonce": 336879347,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "points": [
@@ -2384,7 +2385,7 @@
       "opacity": 100,
       "groupIds": [
         "dgmU0LHLaTNemIexN994k",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jB",
@@ -2392,11 +2393,11 @@
         "type": 3
       },
       "seed": 2049353172,
-      "version": 414,
-      "versionNonce": 1844767294,
+      "version": 445,
+      "versionNonce": 756776381,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -2417,17 +2418,17 @@
       "opacity": 100,
       "groupIds": [
         "dgmU0LHLaTNemIexN994k",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jB8",
       "roundness": null,
       "seed": 1145652588,
-      "version": 396,
-      "versionNonce": 379122302,
+      "version": 427,
+      "versionNonce": 1655834771,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Filtering & Sorting Rule",
@@ -2457,17 +2458,17 @@
       "opacity": 100,
       "groupIds": [
         "dgmU0LHLaTNemIexN994k",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jBG",
       "roundness": null,
       "seed": 2058232276,
-      "version": 360,
-      "versionNonce": 1444016830,
+      "version": 391,
+      "versionNonce": 1606336029,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "List API\n   │\n   ├── Pagination\n   ├── Filtering (when required)\n   └── Sorting (when required)\n\nEach module will define its own allowed query parameters using Zod.\nExample:\nGET /api/conversations?page=1&limit=20&sortBy=updatedAt&sortOrder=desc\nWe will not create one universal filter system.",
@@ -2497,7 +2498,7 @@
       "opacity": 100,
       "groupIds": [
         "e57KtYOjg5mJCvVll7Zbs",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jBO",
@@ -2505,11 +2506,11 @@
         "type": 3
       },
       "seed": 1093299284,
-      "version": 412,
-      "versionNonce": 1996548862,
+      "version": 443,
+      "versionNonce": 254377523,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -2530,17 +2531,17 @@
       "opacity": 100,
       "groupIds": [
         "e57KtYOjg5mJCvVll7Zbs",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jBV",
       "roundness": null,
       "seed": 982101996,
-      "version": 748,
-      "versionNonce": 1206311742,
+      "version": 779,
+      "versionNonce": 1893397117,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "String       → trim + required constraints\nID           → valid non-empty string\nURL          → valid URL\nEmail        → valid email\nEnum         → predefined values only\nNumber       → valid range\nBoolean      → actual boolean\nArray        → correct item types\nDate         → valid ISO/date format",
@@ -2570,17 +2571,17 @@
       "opacity": 100,
       "groupIds": [
         "e57KtYOjg5mJCvVll7Zbs",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jBd",
       "roundness": null,
       "seed": 2053258348,
-      "version": 757,
-      "versionNonce": 522503038,
+      "version": 788,
+      "versionNonce": 1415659475,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Global Validation Rule",
@@ -2610,17 +2611,17 @@
       "opacity": 100,
       "groupIds": [
         "e57KtYOjg5mJCvVll7Zbs",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jBl",
       "roundness": null,
       "seed": 444382420,
-      "version": 410,
-      "versionNonce": 1593549758,
+      "version": 441,
+      "versionNonce": 221354717,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Unknown fields\nWe will reject unknown fields rather than silently accepting them.\n{\n  \"applicationName\": \"Inventory\",\n  \"unknownField\": \"abc\"\n}\n↓\nZod Validation\n      ↓\n❌ 400 Bad Request",
@@ -2636,8 +2637,8 @@
     {
       "id": "zB1SHodX83d3FbBO6vV3T",
       "type": "rectangle",
-      "x": -1950.0897823685677,
-      "y": 84277.97618250776,
+      "x": -2026.5360103959115,
+      "y": 84275.30742030073,
       "width": 665.6578129981599,
       "height": 669.3556047061138,
       "angle": 0,
@@ -2650,7 +2651,7 @@
       "opacity": 100,
       "groupIds": [
         "WBljBjZFYrz1nhBijdrLR",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jC",
@@ -2658,19 +2659,19 @@
         "type": 3
       },
       "seed": 1995613932,
-      "version": 351,
-      "versionNonce": 2039249918,
+      "version": 395,
+      "versionNonce": 1282395507,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
     {
       "id": "7ybL49hmH6IIMnboxV8-e",
       "type": "text",
-      "x": -1928.8529679965645,
-      "y": 84392.37295590702,
+      "x": -2005.2991960239083,
+      "y": 84389.70419369999,
       "width": 608.6157836914062,
       "height": 540,
       "angle": 0,
@@ -2683,17 +2684,17 @@
       "opacity": 100,
       "groupIds": [
         "WBljBjZFYrz1nhBijdrLR",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jCG",
       "roundness": null,
       "seed": 56086356,
-      "version": 466,
-      "versionNonce": 1960332350,
+      "version": 510,
+      "versionNonce": 1297364797,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "For Zod validation failures:\n{\n  \"success\": false,\n  \"message\": \"Validation failed\",\n  \"error\": {\n    \"code\": \"VALIDATION_ERROR\",\n    \"fields\": {\n      \"applicationName\": \"Required\",\n      \"swaggerUrl\": \"Invalid URL\"\n    }\n  }\n}",
@@ -2709,8 +2710,8 @@
     {
       "id": "YI-7fSSpsFGXFcXFhUzms",
       "type": "text",
-      "x": -1934.7415931758305,
-      "y": 84304.37273544805,
+      "x": -2011.1878212031743,
+      "y": 84301.70397324102,
       "width": 544.5328270075303,
       "height": 59.348363545534085,
       "angle": 0,
@@ -2723,17 +2724,17 @@
       "opacity": 100,
       "groupIds": [
         "WBljBjZFYrz1nhBijdrLR",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jCV",
       "roundness": null,
       "seed": 80822356,
-      "version": 512,
-      "versionNonce": 1858081918,
+      "version": 556,
+      "versionNonce": 177973011,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "Validation Error Format",
@@ -2763,7 +2764,7 @@
       "opacity": 100,
       "groupIds": [
         "5srqUF7UkcN7tyXlAPn7b",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jD",
@@ -2771,11 +2772,11 @@
         "type": 3
       },
       "seed": 965062356,
-      "version": 232,
-      "versionNonce": 553964734,
+      "version": 263,
+      "versionNonce": 1000621981,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false
     },
@@ -2796,17 +2797,17 @@
       "opacity": 100,
       "groupIds": [
         "5srqUF7UkcN7tyXlAPn7b",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jDV",
       "roundness": null,
       "seed": 428432876,
-      "version": 130,
-      "versionNonce": 1699187966,
+      "version": 161,
+      "versionNonce": 1968917683,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "We will keep database models and API DTOs completely separate.\n\nFirestore Document\n       ↓\n   Repository\n       ↓\n    Service\n       ↓\n Response DTO\n       ↓\n  Controller\n       ↓\n   Frontend\n\nWhy?\nThe database may contain internal fields such as:\nswaggerHash\ngeneratedTools\ninternalMetadata\nThese should never automatically become part of the API response.",
@@ -2836,17 +2837,17 @@
       "opacity": 100,
       "groupIds": [
         "5srqUF7UkcN7tyXlAPn7b",
-        "Osf8pRhHHE7YNaxpIvQIA"
+        "_QE2CZFxDFqZRTf-LUcP0"
       ],
       "frameId": null,
       "index": "c0jE",
       "roundness": null,
       "seed": 1966735956,
-      "version": 219,
-      "versionNonce": 956906814,
+      "version": 250,
+      "versionNonce": 441666557,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1787844697348,
+      "updated": 1788191411064,
       "link": null,
       "locked": false,
       "text": "DTO & Database Separation",
