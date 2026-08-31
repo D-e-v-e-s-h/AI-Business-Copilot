@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../shared/types/cancellation.js";
 import { isExecutableIntegrationStatus } from "../../../integrations/domain/entities/integration.entity.js";
 import { isExecutableAuthenticationType } from "../../../integrations/domain/services/integration-authentication.service.js";
 import type { IntegrationLookup } from "../domain/ports/integration-lookup.js";
@@ -45,7 +46,7 @@ export class ExecuteToolUseCase {
     private readonly toolExecutor: ToolExecutorPort
   ) {}
 
-  public async execute(input: ExecuteToolInput): Promise<ToolExecutionResult> {
+  public async execute(input: ExecuteToolInput, options?: CancellationOptions): Promise<ToolExecutionResult> {
     // Application-scoped lookup: a tool can never be resolved outside its owning application.
     const tool = await this.toolRegistryRepository.getById(input.applicationId, input.toolId);
 

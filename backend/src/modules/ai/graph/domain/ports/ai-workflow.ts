@@ -12,6 +12,15 @@ export type AiWorkflowInput = {
    * of truth — never by the graph itself.
    */
   conversationContext: ConversationContextMessage[];
+  /**
+   * The chat turn's deadline — Milestone 37. Absent for any caller that does
+   * not impose one, which is every caller outside `SendChatMessageUseCase`.
+   *
+   * Carried on the input rather than as a second argument because this port is
+   * deliberately shaped like `RunAiWorkflowUseCase.execute`, and a workflow run
+   * is one thing: the signal belongs to the run, not to the act of calling it.
+   */
+  signal?: AbortSignal;
 };
 
 /**

@@ -57,13 +57,59 @@ type InternalState = typeof WorkflowAnnotation.State;
 /** A node upstream already produced a terminal fallback response — stop routing further. */
 const hasEarlyExit = (state: InternalState): boolean => state.finalResponse !== null;
 
+/**
+ * What LangGraph hands a node as its second argument — Milestone 37.
+ *
+ * Only `signal` is read. Declared locally and structurally rather than importing
+ * `RunnableConfig` from `@langchain/core`, so the shape this file depends on is
+ * the one it actually uses and a LangChain type change cannot silently widen it.
+ *
+ * The signal arrives per *invocation*, which is why it travels this way rather
+ * than through the graph's state or a closure: `buildGraph` runs once in the
+ * constructor, while a deadline belongs to one chat turn.
+ */
+type NodeConfig = { signal?: AbortSignal };
+
+/**
+ * Milestone 37. LangGraph checks the signal between nodes on its own, which
+ * bounds the graph but not a call already in flight — a node sitting in a
+ * 30-second OpenAI attempt would still run to completion, and with the Chapter 8
+ * retry budget that is up to ~91 seconds past the deadline. Forwarding it into
+ * the leaf call is what makes the deadline mean what it says.
+ */
+const cancellation = (config?: NodeConfig): { signal?: AbortSignal } | undefined =>
+  config?.signal ? { signal: config.signal } : undefined;
+
+/**
+ * Milestone 37 — the one thing every node's `catch` must not do.
+ *
+ * Each node deliberately turns a failure into the terminal fallback response so
+ * the user still gets an answer. A cancellation is not a failure to answer: it
+ * is the turn being over. Swallowed into a fallback it would produce a
+ * *successful* 200 carrying "I'm sorry, I wasn't able to..." for a turn that
+ * actually hit its deadline — the AI message would be stored COMPLETED, and the
+ * client would never learn it timed out.
+ *
+ * Keyed on the signal rather than on the error's type, because the abort
+ * surfaces differently at each leaf: the OpenAI SDK raises its own
+ * `APIUserAbortError`, LangGraph rethrows whatever reason it was given, and a
+ * cancelled outbound request produces an `OutboundRequestError`.
+ */
+const rethrowIfCancelled = (error: unknown, config?: NodeConfig): void => {
+  if (config?.signal?.aborted) {
+    throw error;
+  }
+};
+
 const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, toolExecution: ToolExecutionPort) => {
-  const intentAnalysisNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const intentAnalysisNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     try {
-      const intent = await languageModel.analyzeIntent({ userMessage: state.userMessage });
+      const intent = await languageModel.analyzeIntent({ userMessage: state.userMessage }, cancellation(config));
 
       return { intent };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         finalResponse: FALLBACK_RESPONSE_MESSAGE,
         errors: [{ step: "intentAnalysis", message: errorMessage(error) }]
@@ -82,13 +128,15 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
    * returns a bounded, best-first candidate list, whether it ranked by keywords
    * alone or by keywords fused with vector similarity.
    */
-  const toolSearchNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const toolSearchNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     try {
       const query = state.userMessage.trim();
-      const candidates = await toolSearch.execute(state.applicationId, query ? { query } : {});
+      const candidates = await toolSearch.execute(state.applicationId, query ? { query } : {}, cancellation(config));
 
       return { toolCandidates: candidates };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         finalResponse: FALLBACK_RESPONSE_MESSAGE,
         errors: [{ step: "toolSearch", message: errorMessage(error) }]
@@ -96,7 +144,7 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     }
   };
 
-  const toolSelectionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const toolSelectionNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     try {
       const candidates: ToolCandidateSummary[] = state.toolCandidates.map((tool) => ({
         toolId: tool.toolId,
@@ -105,11 +153,16 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
         keywords: tool.keywords
       }));
 
-      const selectedToolId = await languageModel.selectTool({ userMessage: state.userMessage, candidates });
+      const selectedToolId = await languageModel.selectTool(
+        { userMessage: state.userMessage, candidates },
+        cancellation(config)
+      );
       const selectedTool = selectedToolId ? (state.toolCandidates.find((tool) => tool.toolId === selectedToolId) ?? null) : null;
 
       return { selectedTools: selectedTool ? [selectedTool] : [] };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         finalResponse: FALLBACK_RESPONSE_MESSAGE,
         errors: [{ step: "toolSelection", message: errorMessage(error) }]
@@ -117,7 +170,7 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     }
   };
 
-  const parameterExtractionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const parameterExtractionNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     const tool = state.selectedTools[0];
 
     if (!tool) {
@@ -125,10 +178,15 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     }
 
     try {
-      const toolParameters = await languageModel.extractParameters({ userMessage: state.userMessage, parameters: tool.parameters });
+      const toolParameters = await languageModel.extractParameters(
+        { userMessage: state.userMessage, parameters: tool.parameters },
+        cancellation(config)
+      );
 
       return { toolParameters };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         finalResponse: FALLBACK_RESPONSE_MESSAGE,
         errors: [{ step: "parameterExtraction", message: errorMessage(error) }]
@@ -155,7 +213,7 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
    * and handed to response generation rather than aborting the graph, so the
    * user still gets an answer.
    */
-  const toolExecutionNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const toolExecutionNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     const tool = state.selectedTools[0];
 
     if (!tool) {
@@ -163,12 +221,15 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     }
 
     try {
-      const result = await toolExecution.execute({
-        companyId: state.companyId,
-        applicationId: state.applicationId,
-        toolId: tool.toolId,
-        parameters: state.toolParameters
-      });
+      const result = await toolExecution.execute(
+        {
+          companyId: state.companyId,
+          applicationId: state.applicationId,
+          toolId: tool.toolId,
+          parameters: state.toolParameters
+        },
+        cancellation(config)
+      );
 
       return result.success
         ? { toolResults: result.data, toolExecutionFailed: false }
@@ -178,6 +239,8 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
             errors: [{ step: "toolExecution", message: result.message }]
           };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         toolResults: null,
         toolExecutionFailed: true,
@@ -186,21 +249,26 @@ const buildGraph = (languageModel: AiLanguageModel, toolSearch: ToolSearchPort, 
     }
   };
 
-  const responseGenerationNode = async (state: InternalState): Promise<Partial<InternalState>> => {
+  const responseGenerationNode = async (state: InternalState, config?: NodeConfig): Promise<Partial<InternalState>> => {
     try {
-      const finalResponse = await languageModel.generateResponse({
-        userMessage: state.userMessage,
-        conversationContext: state.conversationContext,
-        intent: state.intent ?? "NO_TOOL",
-        selectedTool: state.selectedTools[0] ?? null,
-        toolParameters: state.toolParameters,
-        missingParameters: state.missingParameters,
-        toolResults: state.toolResults,
-        toolExecutionFailed: state.toolExecutionFailed
-      });
+      const finalResponse = await languageModel.generateResponse(
+        {
+          userMessage: state.userMessage,
+          conversationContext: state.conversationContext,
+          intent: state.intent ?? "NO_TOOL",
+          selectedTool: state.selectedTools[0] ?? null,
+          toolParameters: state.toolParameters,
+          missingParameters: state.missingParameters,
+          toolResults: state.toolResults,
+          toolExecutionFailed: state.toolExecutionFailed
+        },
+        cancellation(config)
+      );
 
       return { finalResponse };
     } catch (error) {
+      rethrowIfCancelled(error, config);
+
       return {
         finalResponse: FALLBACK_RESPONSE_MESSAGE,
         errors: [{ step: "responseGeneration", message: errorMessage(error) }]
@@ -312,7 +380,13 @@ export class LangGraphAiWorkflow implements AiWorkflowPort {
       errors: []
     };
 
-    const result = await this.compiledGraph.invoke(initialState);
+    // Milestone 37. LangGraph honours `signal` between nodes; each node also
+    // forwards it to the OpenAI or outbound call it is waiting on, so an expired
+    // deadline cancels the work rather than merely abandoning the promise.
+    const result = await this.compiledGraph.invoke(
+      initialState,
+      input.signal ? { signal: input.signal } : undefined
+    );
 
     return {
       userMessage: result.userMessage,

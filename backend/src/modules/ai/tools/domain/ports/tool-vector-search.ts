@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
 import type { Tool } from "../entities/tool.entity.js";
 
 /**
@@ -38,12 +39,23 @@ export type ToolVectorRanking = {
  */
 export interface ToolVectorSearchPort {
   /** Never rejects: an unavailable ranking is reported, not thrown. */
-  rank(applicationId: string, query: string, tools: readonly Tool[]): Promise<ToolVectorRanking>;
+  rank(
+    applicationId: string,
+    query: string,
+    tools: readonly Tool[],
+    options?: CancellationOptions
+  ): Promise<ToolVectorRanking>;
 
   /**
    * Embeds and stores the application's tool set, replacing any existing set.
    * Never rejects: a failure leaves the application with no vectors (and
    * therefore keyword-only ranking), never with a stale or partial set.
+   *
+   * Deliberately **not** cancellable — Milestone 37. This is the lazy backfill,
+   * which `SearchToolsUseCase` fires and does not await precisely because the
+   * current turn is already committed to keyword-only ranking. Handing it the
+   * turn's deadline would abort a half-written index for a turn that was never
+   * waiting on it, which is the opposite of what the backfill is for.
    */
   index(applicationId: string, tools: readonly Tool[]): Promise<void>;
 }

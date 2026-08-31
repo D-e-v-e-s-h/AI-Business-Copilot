@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
 import type { OpenApiParameter, Tool } from "../../../tools/domain/entities/tool.entity.js";
 import type { ConversationContextMessage, IntentType } from "../types/graph-state.js";
 
@@ -48,12 +49,15 @@ export type ResponseGenerationInput = {
  * domain logic instead (see response-validator.service.ts).
  */
 export interface AiLanguageModel {
-  analyzeIntent(input: { userMessage: string }): Promise<IntentAnalysisResult>;
+  analyzeIntent(input: { userMessage: string }, options?: CancellationOptions): Promise<IntentAnalysisResult>;
 
   /** Returns the selected candidate's toolId, or null when none of them fit. */
-  selectTool(input: { userMessage: string; candidates: ToolCandidateSummary[] }): Promise<string | null>;
+  selectTool(
+    input: { userMessage: string; candidates: ToolCandidateSummary[] },
+    options?: CancellationOptions
+  ): Promise<string | null>;
 
-  extractParameters(input: ParameterExtractionInput): Promise<Record<string, unknown>>;
+  extractParameters(input: ParameterExtractionInput, options?: CancellationOptions): Promise<Record<string, unknown>>;
 
-  generateResponse(input: ResponseGenerationInput): Promise<string>;
+  generateResponse(input: ResponseGenerationInput, options?: CancellationOptions): Promise<string>;
 }

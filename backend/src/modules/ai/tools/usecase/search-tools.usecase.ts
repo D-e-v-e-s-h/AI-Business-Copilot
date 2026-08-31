@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../shared/types/cancellation.js";
 import { TOOL_SEARCH_TOP_K } from "../domain/constants/tool-search.constants.js";
 import type { Tool } from "../domain/entities/tool.entity.js";
 import type { ToolVectorSearchPort } from "../domain/ports/tool-vector-search.js";
@@ -47,7 +48,11 @@ export class SearchToolsUseCase {
     private readonly toolVectorSearch?: ToolVectorSearchPort
   ) {}
 
-  public async execute(applicationId: string, filter: ToolSearchFilter): Promise<Tool[]> {
+  public async execute(
+    applicationId: string,
+    filter: ToolSearchFilter,
+    options?: CancellationOptions
+  ): Promise<Tool[]> {
     const { query, ...metadataFilter } = filter;
     const candidates = await this.toolRegistryRepository.search(applicationId, metadataFilter);
     const trimmedQuery = query?.trim() ?? "";
@@ -60,7 +65,7 @@ export class SearchToolsUseCase {
     }
 
     const keywordRanking = rankToolsByKeywordOverlap(candidates, trimmedQuery);
-    const vectorRanking = await this.rankByVectors(applicationId, trimmedQuery, candidates);
+    const vectorRanking = await this.rankByVectors(applicationId, trimmedQuery, candidates, options);
 
     const rankings = vectorRanking ? [keywordRanking, vectorRanking] : [keywordRanking];
     const fused = fuseRankings(rankings);
@@ -80,7 +85,12 @@ export class SearchToolsUseCase {
     await Promise.allSettled([...this.backfills.values()]);
   }
 
-  private async rankByVectors(applicationId: string, query: string, candidates: readonly Tool[]): Promise<string[] | null> {
+  private async rankByVectors(
+    applicationId: string,
+    query: string,
+    candidates: readonly Tool[],
+    options?: CancellationOptions
+  ): Promise<string[] | null> {
     if (!this.toolVectorSearch) {
       return null;
     }
@@ -89,7 +99,10 @@ export class SearchToolsUseCase {
     // implementation of the port cannot turn a ranking failure into a failed
     // chat turn.
     const { ranking, missingVectors } = await this.toolVectorSearch
-      .rank(applicationId, query, candidates)
+      // Milestone 37. The signal reaches the query embedding — an OpenAI call
+      // the turn is waiting on — but deliberately not `scheduleBackfill` below,
+      // which is fire-and-forget and outlives the turn by design.
+      .rank(applicationId, query, candidates, options)
       .catch(() => ({ ranking: null, missingVectors: false }));
 
     if (missingVectors) {

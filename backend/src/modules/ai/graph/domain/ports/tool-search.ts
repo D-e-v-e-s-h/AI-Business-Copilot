@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
 import type { Tool } from "../../../tools/domain/entities/tool.entity.js";
 import type { ToolSearchFilter } from "../../../tools/domain/repository/tool-registry.repository.js";
 
@@ -17,5 +18,5 @@ import type { ToolSearchFilter } from "../../../tools/domain/repository/tool-reg
  * than a specific search implementation."
  */
 export interface ToolSearchPort {
-  execute(applicationId: string, filter: ToolSearchFilter): Promise<Tool[]>;
+  execute(applicationId: string, filter: ToolSearchFilter, options?: CancellationOptions): Promise<Tool[]>;
 }

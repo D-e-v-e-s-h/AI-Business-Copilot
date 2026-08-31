@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../shared/types/cancellation.js";
 import {
   MAX_TOOL_EXECUTION_RESPONSE_BYTES,
   TOOL_EXECUTION_TIMEOUT_MS
@@ -51,7 +52,11 @@ const readBody = (raw: string, contentType: string): unknown => {
   return raw.trim();
 };
 
-const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester): Promise<AttemptOutcome> => {
+const attempt = async (
+  request: ToolHttpRequest,
+  requester: SafeHttpsRequester,
+  options?: CancellationOptions
+): Promise<AttemptOutcome> => {
   try {
     // Milestone 31. The customer's `baseApiUrl` reaches the network only here,
     // and only through the guarded client — this response body is fed into an
@@ -64,7 +69,11 @@ const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester):
       body: request.body,
       timeoutMs: TOOL_EXECUTION_TIMEOUT_MS,
       maxResponseBytes: MAX_TOOL_EXECUTION_RESPONSE_BYTES,
-      label: "tool-execution"
+      label: "tool-execution",
+      // Milestone 37. The chat turn's deadline, when it has one. It cancels the
+      // in-flight socket; it does not change TOOL_EXECUTION_TIMEOUT_MS or the
+      // Chapter 8 retry bound, both of which still apply exactly as before.
+      ...(options?.signal ? { signal: options.signal } : {})
     });
 
     return {
@@ -106,7 +115,7 @@ const attempt = async (request: ToolHttpRequest, requester: SafeHttpsRequester):
 export class HttpToolExecutor implements ToolExecutorPort {
   public constructor(private readonly requester: SafeHttpsRequester = safeHttpsRequest) {}
 
-  public async execute(request: ToolExecutionRequest): Promise<ToolExecutionResult> {
+  public async execute(request: ToolExecutionRequest, options?: CancellationOptions): Promise<ToolExecutionResult> {
     // Fails closed here as well as in ExecuteToolUseCase: this port is meant to
     // be reused (the future Reports module), and `buildAuthenticationHeaders`
     // contributes no headers for OAUTH2 — so without this guard a direct
@@ -136,7 +145,7 @@ export class HttpToolExecutor implements ToolExecutorPort {
     let attempts = 0;
 
     for (;;) {
-      const outcome = await attempt(httpRequest, this.requester);
+      const outcome = await attempt(httpRequest, this.requester, options);
       attempts += 1;
 
       if (outcome.kind === "response" && outcome.ok) {

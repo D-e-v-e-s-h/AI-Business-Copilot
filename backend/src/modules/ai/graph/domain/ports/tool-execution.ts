@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
 import type { ToolExecutionResult } from "../../../tools/domain/ports/tool-executor.js";
 import type { ExecuteToolInput } from "../../../tools/usecase/execute-tool.usecase.js";
 
@@ -9,5 +10,5 @@ import type { ExecuteToolInput } from "../../../tools/usecase/execute-tool.useca
  * reusable by the future Reports module without depending on LangGraph.
  */
 export interface ToolExecutionPort {
-  execute(input: ExecuteToolInput): Promise<ToolExecutionResult>;
+  execute(input: ExecuteToolInput, options?: CancellationOptions): Promise<ToolExecutionResult>;
 }

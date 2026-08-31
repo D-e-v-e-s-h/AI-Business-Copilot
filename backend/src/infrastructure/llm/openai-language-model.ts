@@ -7,7 +7,17 @@ import type {
 } from "../../modules/ai/graph/domain/ports/language-model.js";
 import { boundPromptPayload } from "./prompt-payload.js";
 
+import type { CancellationOptions } from "../../shared/types/cancellation.js";
+
 export type ChatCompletionMessage = { role: "system" | "user"; content: string };
+
+/**
+ * Milestone 37. `undefined` rather than `{ signal: undefined }` when there is no
+ * deadline, so a caller without one passes the SDK exactly what it passed
+ * before this milestone and no code path changes shape.
+ */
+const toRequestOptions = (options?: CancellationOptions): { signal?: AbortSignal } | undefined =>
+  options?.signal ? { signal: options.signal } : undefined;
 
 /**
  * Narrow structural interface over the `openai` SDK's chat completions call —
@@ -18,12 +28,22 @@ export type ChatCompletionMessage = { role: "system" | "user"; content: string }
 export interface ChatCompletionsClient {
   chat: {
     completions: {
-      create(params: {
-        model: string;
-        messages: ChatCompletionMessage[];
-        temperature?: number;
-        response_format?: { type: "json_object" };
-      }): Promise<{ choices: Array<{ message: { content: string | null } }> }>;
+      create(
+        params: {
+          model: string;
+          messages: ChatCompletionMessage[];
+          temperature?: number;
+          response_format?: { type: "json_object" };
+        },
+        /**
+         * The SDK's per-request options — Milestone 37. Only `signal` is used,
+         * and only to cancel: the Milestone 33 `timeout` and `maxRetries` stay
+         * on the client, so a chat deadline never reshapes the call budget. The
+         * SDK does not retry after an abort, so a cancelled call stops at once
+         * rather than spending the remainder of that budget.
+         */
+        options?: { signal?: AbortSignal }
+      ): Promise<{ choices: Array<{ message: { content: string | null } }> }>;
     };
   };
 }
@@ -44,17 +64,21 @@ const requestJson = async (
   client: ChatCompletionsClient,
   model: string,
   systemPrompt: string,
-  userPayload: string
+  userPayload: string,
+  options?: CancellationOptions
 ): Promise<unknown> => {
-  const completion = await client.chat.completions.create({
-    model,
-    temperature: 0,
-    response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPayload }
-    ]
-  });
+  const completion = await client.chat.completions.create(
+    {
+      model,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPayload }
+      ]
+    },
+    toRequestOptions(options)
+  );
 
   const content = completion.choices[0]?.message.content;
 
@@ -75,8 +99,17 @@ export class OpenAiLanguageModel implements AiLanguageModel {
     private readonly model: string
   ) {}
 
-  public async analyzeIntent(input: { userMessage: string }): Promise<IntentAnalysisResult> {
-    const result = await requestJson(this.client, this.model, INTENT_ANALYSIS_SYSTEM_PROMPT, input.userMessage);
+  public async analyzeIntent(
+    input: { userMessage: string },
+    options?: CancellationOptions
+  ): Promise<IntentAnalysisResult> {
+    const result = await requestJson(
+      this.client,
+      this.model,
+      INTENT_ANALYSIS_SYSTEM_PROMPT,
+      input.userMessage,
+      options
+    );
 
     if (result && typeof result === "object" && "intent" in result) {
       const { intent } = result as { intent: unknown };
@@ -89,12 +122,16 @@ export class OpenAiLanguageModel implements AiLanguageModel {
     throw new Error("OpenAI returned an unrecognized intent.");
   }
 
-  public async selectTool(input: { userMessage: string; candidates: ToolCandidateSummary[] }): Promise<string | null> {
+  public async selectTool(
+    input: { userMessage: string; candidates: ToolCandidateSummary[] },
+    options?: CancellationOptions
+  ): Promise<string | null> {
     const result = await requestJson(
       this.client,
       this.model,
       TOOL_SELECTION_SYSTEM_PROMPT,
-      JSON.stringify({ userMessage: input.userMessage, candidates: input.candidates })
+      JSON.stringify({ userMessage: input.userMessage, candidates: input.candidates }),
+      options
     );
 
     if (result && typeof result === "object" && "toolId" in result) {
@@ -108,12 +145,16 @@ export class OpenAiLanguageModel implements AiLanguageModel {
     throw new Error("OpenAI returned an unrecognized tool selection.");
   }
 
-  public async extractParameters(input: ParameterExtractionInput): Promise<Record<string, unknown>> {
+  public async extractParameters(
+    input: ParameterExtractionInput,
+    options?: CancellationOptions
+  ): Promise<Record<string, unknown>> {
     const result = await requestJson(
       this.client,
       this.model,
       PARAMETER_EXTRACTION_SYSTEM_PROMPT,
-      JSON.stringify({ userMessage: input.userMessage, parameters: input.parameters })
+      JSON.stringify({ userMessage: input.userMessage, parameters: input.parameters }),
+      options
     );
 
     if (result && typeof result === "object" && !Array.isArray(result)) {
@@ -123,7 +164,7 @@ export class OpenAiLanguageModel implements AiLanguageModel {
     throw new Error("OpenAI returned an unrecognized parameter extraction result.");
   }
 
-  public async generateResponse(input: ResponseGenerationInput): Promise<string> {
+  public async generateResponse(input: ResponseGenerationInput, options?: CancellationOptions): Promise<string> {
     // Milestone 33. The Main Application's response is the one unbounded input
     // to this prompt — the transport cap above it protects this process's
     // memory, not OpenAI's context window, and the two are far apart. Bounding
@@ -132,10 +173,11 @@ export class OpenAiLanguageModel implements AiLanguageModel {
     // oversized result quietly cost the user their whole turn.
     const toolResults = boundPromptPayload(input.toolResults);
 
-    const completion = await this.client.chat.completions.create({
-      model: this.model,
-      temperature: 0.3,
-      messages: [
+    const completion = await this.client.chat.completions.create(
+      {
+        model: this.model,
+        temperature: 0.3,
+        messages: [
         { role: "system", content: RESPONSE_GENERATION_SYSTEM_PROMPT },
         {
           role: "user",
@@ -158,7 +200,9 @@ export class OpenAiLanguageModel implements AiLanguageModel {
           })
         }
       ]
-    });
+      },
+      toRequestOptions(options)
+    );
 
     const content = completion.choices[0]?.message.content;
 

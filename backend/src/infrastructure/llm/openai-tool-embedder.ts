@@ -1,3 +1,5 @@
+import type { CancellationOptions } from "../../shared/types/cancellation.js";
+
 import type { ToolEmbedder } from "../../modules/ai/tools/domain/ports/tool-embedder.js";
 
 /**
@@ -7,11 +9,15 @@ import type { ToolEmbedder } from "../../modules/ai/tools/domain/ports/tool-embe
  */
 export interface EmbeddingsClient {
   embeddings: {
-    create(params: {
-      model: string;
-      input: string[];
-      dimensions?: number;
-    }): Promise<{ data: Array<{ index: number; embedding: number[] }> }>;
+    create(
+      params: {
+        model: string;
+        input: string[];
+        dimensions?: number;
+      },
+      /** Milestone 37 — cancellation only; the M33 timeout/retries stay on the client. */
+      options?: { signal?: AbortSignal }
+    ): Promise<{ data: Array<{ index: number; embedding: number[] }> }>;
   };
 }
 
@@ -34,7 +40,7 @@ export class OpenAiToolEmbedder implements ToolEmbedder {
     public readonly dimensions: number
   ) {}
 
-  public async embed(texts: readonly string[]): Promise<Float32Array[]> {
+  public async embed(texts: readonly string[], options?: CancellationOptions): Promise<Float32Array[]> {
     if (texts.length === 0) {
       return [];
     }
@@ -42,7 +48,7 @@ export class OpenAiToolEmbedder implements ToolEmbedder {
     const vectors: Float32Array[] = [];
 
     for (let offset = 0; offset < texts.length; offset += MAX_INPUTS_PER_REQUEST) {
-      vectors.push(...(await this.embedChunk(texts.slice(offset, offset + MAX_INPUTS_PER_REQUEST))));
+      vectors.push(...(await this.embedChunk(texts.slice(offset, offset + MAX_INPUTS_PER_REQUEST), options)));
     }
 
     return vectors;
@@ -54,12 +60,15 @@ export class OpenAiToolEmbedder implements ToolEmbedder {
    * returning fewer vectors than texts would instead pair vectors with the
    * wrong tools, which is not.
    */
-  private async embedChunk(texts: string[]): Promise<Float32Array[]> {
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: texts,
-      dimensions: this.dimensions
-    });
+  private async embedChunk(texts: string[], options?: CancellationOptions): Promise<Float32Array[]> {
+    const response = await this.client.embeddings.create(
+      {
+        model: this.model,
+        input: texts,
+        dimensions: this.dimensions
+      },
+      options?.signal ? { signal: options.signal } : undefined
+    );
 
     const data = response?.data;
 

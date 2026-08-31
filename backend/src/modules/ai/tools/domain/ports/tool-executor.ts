@@ -1,3 +1,4 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
 import type {
   AuthenticationType,
   IntegrationCredentials
@@ -52,5 +53,5 @@ export type ToolExecutionResult = ToolExecutionSuccess | ToolExecutionFailure;
  * infrastructure by `HttpToolExecutor`.
  */
 export interface ToolExecutorPort {
-  execute(request: ToolExecutionRequest): Promise<ToolExecutionResult>;
+  execute(request: ToolExecutionRequest, options?: CancellationOptions): Promise<ToolExecutionResult>;
 }

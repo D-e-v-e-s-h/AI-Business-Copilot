@@ -1,3 +1,5 @@
+import type { CancellationOptions } from "../../../../../shared/types/cancellation.js";
+
 /**
  * Turns text into embedding vectors. Implemented in infrastructure by
  * `OpenAiToolEmbedder`; the domain and use cases never import the OpenAI SDK.
@@ -20,5 +22,5 @@ export interface ToolEmbedder {
   readonly dimensions: number;
 
   /** One vector per input text, in the same order. */
-  embed(texts: readonly string[]): Promise<Float32Array[]>;
+  embed(texts: readonly string[], options?: CancellationOptions): Promise<Float32Array[]>;
 }

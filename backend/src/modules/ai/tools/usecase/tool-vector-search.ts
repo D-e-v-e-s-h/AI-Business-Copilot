@@ -1,4 +1,5 @@
 import { logger, toErrorMessage } from "../../../../config/logger.js";
+import type { CancellationOptions } from "../../../../shared/types/cancellation.js";
 import type { Tool } from "../domain/entities/tool.entity.js";
 import type { ToolEmbedder } from "../domain/ports/tool-embedder.js";
 import type { ToolVectorRanking, ToolVectorSearchPort } from "../domain/ports/tool-vector-search.js";
@@ -33,7 +34,12 @@ export class ToolVectorSearch implements ToolVectorSearchPort {
     private readonly embedder: ToolEmbedder
   ) {}
 
-  public async rank(applicationId: string, query: string, tools: readonly Tool[]): Promise<ToolVectorRanking> {
+  public async rank(
+    applicationId: string,
+    query: string,
+    tools: readonly Tool[],
+    options?: CancellationOptions
+  ): Promise<ToolVectorRanking> {
     if (tools.length === 0 || query.trim().length === 0) {
       return { ranking: null, missingVectors: false };
     }
@@ -64,7 +70,7 @@ export class ToolVectorSearch implements ToolVectorSearchPort {
     let queryVector: Float32Array | null;
 
     try {
-      queryVector = normalizeVector((await this.embedder.embed([query]))[0] ?? new Float32Array());
+      queryVector = normalizeVector((await this.embedder.embed([query], options))[0] ?? new Float32Array());
     } catch (error) {
       this.log("embed search query", applicationId, error);
 

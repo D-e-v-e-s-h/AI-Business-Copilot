@@ -7,12 +7,21 @@ import type { Conversation } from "../conversation/domain/entities/conversation.
 import { isContinuableConversationStatus } from "../conversation/domain/entities/conversation.entity.js";
 import type { ConversationOwner, ConversationRepository } from "../conversation/domain/repository/conversation.repository.js";
 import { buildConversationTitle } from "../conversation/domain/services/conversation-title.service.js";
-import { AI_MESSAGE_FAILURE_CONTENT, MAX_CONVERSATION_CONTEXT_MESSAGES } from "../domain/constants/chat.constants.js";
+import {
+  AI_MESSAGE_FAILURE_CONTENT,
+  CHAT_REQUEST_DEADLINE_MS,
+  MAX_CONVERSATION_CONTEXT_MESSAGES
+} from "../domain/constants/chat.constants.js";
 import type { AiWorkflowRunner } from "../domain/ports/ai-workflow-runner.js";
 import type { ApplicationLookup } from "../domain/ports/application-lookup.js";
 import type { Message } from "../message/domain/entities/message.entity.js";
 import type { MessageRepository } from "../message/domain/repository/message.repository.js";
 import { timestampAfter } from "../message/domain/services/message-order.service.js";
+
+/** Milestone 37. Injectable so the deadline is testable without waiting a minute. */
+export type SendChatMessageOptions = {
+  deadlineMs?: number;
+};
 
 export type SendChatMessageInput = {
   message: string;
@@ -44,12 +53,34 @@ export type SendChatMessageResult = {
  * why every read and write above happens here and not inside a graph node.
  */
 export class SendChatMessageUseCase {
+  private readonly deadlineMs: number;
+
   public constructor(
     private readonly applicationLookup: ApplicationLookup,
     private readonly aiWorkflowRunner: AiWorkflowRunner,
     private readonly conversationRepository: ConversationRepository,
-    private readonly messageRepository: MessageRepository
-  ) {}
+    private readonly messageRepository: MessageRepository,
+    options: SendChatMessageOptions = {}
+  ) {
+    this.deadlineMs = options.deadlineMs ?? CHAT_REQUEST_DEADLINE_MS;
+  }
+
+  /**
+   * Milestone 37. A fresh instance each time rather than a shared constant: an
+   * `AppError` carries a stack, and the one attached to an abort reason should
+   * point at the turn that timed out.
+   *
+   * The message is deliberately the same shape the rest of the API uses and
+   * carries no internal detail — not which node was running, not how far the
+   * retry budget had been spent.
+   */
+  private timedOut(): AppError {
+    return new AppError(
+      "The AI workflow took too long to respond. Please try again.",
+      504,
+      ERROR_CODES.GATEWAY_TIMEOUT
+    );
+  }
 
   public async execute(input: SendChatMessageInput): Promise<SendChatMessageResult> {
     // Throws 404 NOT_FOUND when applicationId does not exist or belongs to a different company.
@@ -66,6 +97,14 @@ export class SendChatMessageUseCase {
     let state: GraphState | null = null;
     let failure: unknown = null;
 
+    // Milestone 37. The deadline covers the workflow and nothing else. The
+    // Firestore reads above and the two writes below are fast, and cancelling a
+    // write mid-flight would leave the conversation in exactly the inconsistent
+    // state the failure handling exists to prevent — so the bound is drawn
+    // around the only leg that can run for minutes.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(this.timedOut()), this.deadlineMs);
+
     try {
       state = await this.aiWorkflowRunner.execute({
         userMessage: input.message,
@@ -73,14 +112,24 @@ export class SendChatMessageUseCase {
         companyId: input.companyId,
         applicationId: input.applicationId,
         userId: input.userId,
-        conversationContext
+        conversationContext,
+        signal: deadline.signal
       });
 
       if (!state.finalResponse) {
         failure = new AppError("The AI workflow did not produce a response.", 500, ERROR_CODES.INTERNAL_SERVER_ERROR);
       }
     } catch (error) {
-      failure = error;
+      // The abort surfaces differently at each leaf — the OpenAI SDK's own
+      // abort error, LangGraph's rethrown reason, a cancelled outbound request —
+      // and `RunAiWorkflowUseCase` wraps anything unrecognised as a 500. The
+      // signal is the one fact that is true in every case, so it decides, not
+      // the error's shape.
+      failure = deadline.signal.aborted ? this.timedOut() : error;
+    } finally {
+      // Always: a turn that finished in a second must not leave a timer holding
+      // a reference to this controller for the rest of the minute.
+      clearTimeout(timer);
     }
 
     // Both outcomes are persisted: a failed turn leaves a FAILED AI message

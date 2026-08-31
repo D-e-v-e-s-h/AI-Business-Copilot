@@ -42,7 +42,9 @@ export type OutboundFailureReason =
   | "REDIRECT_REFUSED"
   | "RESPONSE_TOO_LARGE"
   | "TIMEOUT"
-  | "UNREACHABLE";
+  | "UNREACHABLE"
+  /** The caller's deadline expired while this request was in flight — Milestone 37. */
+  | "ABORTED";
 
 /**
  * Client-safe failure text (locked decision D5).
@@ -65,6 +67,8 @@ export const outboundFailureMessage = (reason: OutboundFailureReason): string =>
     case "TIMEOUT":
     case "UNREACHABLE":
       return "The target application could not be reached.";
+    case "ABORTED":
+      return "The request was cancelled before it completed.";
   }
 };
 
@@ -108,7 +112,12 @@ export const isOutboundPolicyFailure = (error: unknown): boolean =>
  */
 export const isNonRetryableOutboundFailure = (error: unknown): boolean =>
   isOutboundPolicyFailure(error) ||
-  (error instanceof OutboundRequestError && error.reason === "RESPONSE_TOO_LARGE");
+  (error instanceof OutboundRequestError &&
+    // Milestone 37. A cancelled request must never be retried: the caller's
+    // deadline has already expired, so a retry would spend the Chapter 8 budget
+    // on an answer nobody is waiting for — which is the exact resource leak the
+    // deadline exists to close.
+    (error.reason === "RESPONSE_TOO_LARGE" || error.reason === "ABORTED"));
 
 /**
  * The DNS hook. Refuses the connection if **any** address the resolver returned
@@ -227,6 +236,18 @@ export type SafeHttpsRequest = {
    * URL, host or address, none of which the "identifiers only" rule admits.
    */
   label: string;
+  /**
+   * The caller's deadline — Milestone 37.
+   *
+   * Optional, and omitted by every caller that has no deadline of its own: the
+   * Swagger download, the six-hourly sync job, the connection test and the
+   * report pipeline are all unchanged. Only tool execution inside a chat turn
+   * passes one today.
+   *
+   * An abort destroys the socket rather than merely abandoning the promise, so
+   * the customer's API stops being asked for a body nobody will read.
+   */
+  signal?: AbortSignal;
 };
 
 export type SafeHttpsResponse = {
@@ -275,6 +296,13 @@ export const safeHttpsRequest = async (input: SafeHttpsRequest): Promise<SafeHtt
 
   if (isBlockedOutboundHost(url.hostname)) {
     throw refuse(input.label, "BLOCKED_ADDRESS");
+  }
+
+  // Milestone 37. Checked before a socket is opened as well as after: a caller
+  // whose deadline expired while an earlier attempt was retrying must not start
+  // a fresh connection to the customer's API.
+  if (input.signal?.aborted) {
+    throw refuse(input.label, "ABORTED");
   }
 
   return new Promise<SafeHttpsResponse>((resolve, reject) => {
@@ -344,6 +372,22 @@ export const safeHttpsRequest = async (input: SafeHttpsRequest): Promise<SafeHtt
       request.destroy();
       fail("TIMEOUT");
     });
+
+    // Milestone 37. `fail` first so the promise settles with ABORTED rather than
+    // with the UNREACHABLE that `destroy` would otherwise produce through the
+    // error handler below; `settled` then makes that handler a no-op. The
+    // destroy is what actually frees the socket — abandoning the promise alone
+    // would leave the customer's API still streaming a body nobody reads.
+    const onAbort = (): void => {
+      fail("ABORTED");
+      request.destroy();
+    };
+
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+
+    // The listener must not outlive the request: a long-lived signal accumulating
+    // one listener per call is a leak of exactly the kind this milestone closes.
+    request.on("close", () => input.signal?.removeEventListener("abort", onAbort));
 
     // Covers the guarded lookup's refusal too: it surfaces here as a request
     // error carrying the reason it was refused for.
