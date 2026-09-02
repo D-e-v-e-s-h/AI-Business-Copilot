@@ -649,7 +649,17 @@ DELETE /api/notifications
 - **Emitted from the use case, not the controller**, so a notification follows the business operation rather than the HTTP shape. For a user-initiated trigger the recipient is the acting `userId` from the verified JWT; for a scheduled one it is every user of the company whose role holds the relevant permission (Milestone 25).
 - **Everything is scoped by `companyId` + `userId`**, enforced in the repository rather than only in the use cases. A notification owned by another user, another company, or one that does not exist all produce the same 404, and "all" in the two bulk rows can only ever mean the caller's own notifications — `?userId=` is rejected as an unknown parameter rather than honoured.
 - **`type` is `SUCCESS | FAILURE`**, derived from the architecture's example document and its "success/failure notification" wording rather than a wider invented UI set. `FAILURE` was declared but unassigned until Milestone 25 — the integration-failure trigger is its first user, which is exactly why the vocabulary was not narrowed to `SUCCESS` when it had no second value.
-- **`redirectPath` is always `null`.** The field is part of the frozen collection, but no frontend route map exists in either design document, and the backend will not invent a path it cannot verify. Populating it later needs no schema change.
+- **`redirectPath` is set only where the architecture defines a destination** (amended by Milestone 40; it was `null` on every notification until then). The Excalidraw's `notifications` sample document supplies exactly one value, `"redirectPath": "/reports"`, and exactly one trigger uses it:
+
+  | Trigger | `redirectPath` |
+  |---|---|
+  | Report Generated | `/reports` |
+  | Integration Created | `null` |
+  | Tools Generated | `null` |
+  | Report Delivery Failed | `null` |
+  | Integration Failed | `null` |
+
+  The trigger decides, through an optional field the `Notifier` and `SystemNotifier` ports carry; absent means `null`. No path is invented for the other four, because no route map exists for them and sending a reader somewhere that may not exist is worse than sending them nowhere. See [Header sanitisation & notification destinations (Milestone 40)](#header-sanitisation--notification-destinations-milestone-40).
 - **Deletes are hard**, unlike Milestone 19's conversations. That difference follows the architecture: conversations are explicitly a "soft delete" and have a `status` field to hold it, while these rows say plainly "Delete a specific notification" / "Delete (clear) all notifications" and the collection has no status field — soft-deleting would mean adding a field to a frozen collection.
 - **`unreadCount` accompanies the standard pagination envelope**, computed over the owner's whole collection rather than the returned page, so a bell badge reads the same whether the client is paging or filtering. `?isRead=` is a strict `true`/`false` enum, not a coerced boolean — `?isRead=false` coerced would have meant `true`.
 - Results are newest-first with `notificationId` as a deterministic tie-breaker, so pagination cannot show or skip the same document twice when timestamps collide. Bulk mark-read and clear-all are issued in bounded 50-document chunks.
