@@ -39,8 +39,12 @@ export class CreateNotificationUseCase implements Notifier {
         type: entry.type ?? "SUCCESS",
         message: buildNotificationMessage(entry.message),
         isRead: false,
-        // Decision D5: no frontend route map exists, so nothing is invented.
-        redirectPath: null,
+        // Milestone 40. The trigger decides, and only one of the five has a
+        // destination the architecture defines. `?? null` rather than a default
+        // parameter so an explicit `null` and an omitted field are the same
+        // thing, and the stored document keeps the shape the frozen collection
+        // and every read DTO already expect.
+        redirectPath: entry.redirectPath ?? null,
         createdAt: now,
         updatedAt: now
       };

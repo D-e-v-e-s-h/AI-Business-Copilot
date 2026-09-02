@@ -75,7 +75,8 @@ export class NotifySystemRecipientsUseCase implements SystemNotifier {
             companyId: entry.companyId,
             userId,
             type: entry.type,
-            message: entry.message
+            message: entry.message,
+            redirectPath: entry.redirectPath
           });
         } catch (error) {
           logger.error("Failed to notify one system recipient.", {

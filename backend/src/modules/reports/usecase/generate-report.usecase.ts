@@ -4,7 +4,8 @@ import type { ActivityLogger } from "../../activity-logs/domain/ports/activity-l
 import type { Analytics } from "../../analytics/domain/entities/analytics.entity.js";
 import {
   REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION,
-  REPORT_NOTIFICATION_PERMISSION
+  REPORT_NOTIFICATION_PERMISSION,
+  REPORT_NOTIFICATION_REDIRECT_PATH
 } from "../../notifications/domain/constants/system-notification-audience.js";
 import type { SystemNotificationRecord, SystemNotifier } from "../../notifications/domain/ports/system-notifier.js";
 import type {
@@ -282,6 +283,12 @@ export class GenerateReportUseCase {
     await this.systemNotifier?.notifySystem({
       companyId: input.companyId,
       permission: REPORT_NOTIFICATION_PERMISSION,
+      // Milestone 40. The one destination the architecture defines: the
+      // Excalidraw's notification sample document shows
+      // `"redirectPath": "/reports"` on exactly this trigger. Every other
+      // trigger leaves it null, because no route map exists for them and
+      // guessing one would send a reader somewhere that may not exist.
+      redirectPath: REPORT_NOTIFICATION_REDIRECT_PATH,
       message: `The ${date} report for "${applicationName}" has been generated.`
     });
 

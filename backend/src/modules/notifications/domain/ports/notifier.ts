@@ -32,6 +32,20 @@ export type NotificationRecord = {
   userId: string;
   type?: NotificationType;
   message: string;
+  /**
+   * Where clicking this notification should take the reader — Milestone 40.
+   *
+   * Optional, and **absent means `null`**, which is what every trigger but one
+   * passes. The Excalidraw's `notifications` collection has always carried the
+   * field and its sample document shows exactly one concrete value,
+   * `"redirectPath": "/reports"`; no route map for anything else exists, so
+   * nothing else is invented here. A trigger opts in by passing a path, rather
+   * than this port guessing one from the message or the type.
+   *
+   * It is a frontend route, never a backend one: the reader is a person in a
+   * browser, not a caller of this API.
+   */
+  redirectPath?: string | null;
 };
 
 /**

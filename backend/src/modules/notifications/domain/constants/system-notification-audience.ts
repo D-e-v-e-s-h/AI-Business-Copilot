@@ -56,3 +56,20 @@ export const INTEGRATION_NOTIFICATION_PERMISSION = "integration:view";
  * narrow one must not silently move the other.
  */
 export const REPORT_DELIVERY_FAILURE_NOTIFICATION_PERMISSION = "report-settings:view";
+
+/**
+ * Where the "Report Generated" notification sends its reader — Milestone 40.
+ *
+ * The single `redirectPath` the frozen architecture supplies: the Excalidraw's
+ * `notifications` sample document carries `"redirectPath": "/reports"`, on this
+ * trigger and no other. It sits beside the permission because the two describe
+ * the same notification — who receives it, and where it takes them.
+ *
+ * A **frontend** route, not an API path. It is handed to a browser, and
+ * `/api/reports` would send a reader to a JSON document rather than a page.
+ *
+ * The other four triggers deliberately have no constant here: no route map
+ * exists for them, and inventing one would send a reader somewhere that may not
+ * exist. They store `null`, exactly as they did before this milestone.
+ */
+export const REPORT_NOTIFICATION_REDIRECT_PATH = "/reports";

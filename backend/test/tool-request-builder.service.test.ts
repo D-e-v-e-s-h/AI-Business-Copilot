@@ -187,3 +187,104 @@ test("unrelated tool headers still pass through when credentials are configured"
   assert.equal(request.headers["x-warehouse"], "WH-1");
   assert.equal(request.headers.Authorization, "Bearer secret-token");
 });
+
+/* ------------------------------------------------------------------ *
+ * Milestone 40 — header value sanitisation.
+ *
+ * Header and cookie values come from OpenAI's parameter extraction, which
+ * reads them out of a user's message, so they are user-influenced text
+ * arriving at a protocol boundary. Node's `ClientRequest` already rejects
+ * control characters with `ERR_INVALID_CHAR`, so this is defence in depth
+ * rather than a live hole — what it changes is *where* and *how* the call
+ * fails: at build time with the parameter named, instead of at the socket
+ * with the Chapter 8 message "The application API could not be reached",
+ * which was untrue and unactionable.
+ * ------------------------------------------------------------------ */
+
+test("a CRLF in a tool header value is refused, naming the parameter", () => {
+  const tool = buildTool({
+    endpoint: "/products",
+    parameters: [{ name: "x-warehouse", in: "header", required: false, type: "string" }]
+  });
+
+  assert.throws(
+    () => buildToolHttpRequest(tool, { "x-warehouse": "WH-1\r\nX-Injected: yes" }, target),
+    (error: unknown) => {
+      assert.ok(error instanceof ToolRequestBuildError);
+      assert.match(error.message, /x-warehouse/, "the refusal must name the parameter that caused it");
+      assert.doesNotMatch(error.message, /Injected/, "and must not echo the attempted value back");
+
+      return true;
+    }
+  );
+});
+
+test("every C0 control character and DEL is refused in a header value", () => {
+  const tool = buildTool({
+    endpoint: "/products",
+    parameters: [{ name: "x-note", in: "header", required: false, type: "string" }]
+  });
+
+  for (const code of [0x00, 0x0a, 0x0d, 0x1f, 0x7f]) {
+    assert.throws(
+      () => buildToolHttpRequest(tool, { "x-note": `ok${String.fromCharCode(code)}bad` }, target),
+      ToolRequestBuildError,
+      `expected char 0x${code.toString(16)} to be refused`
+    );
+  }
+});
+
+test("a control character in one cookie refuses the whole request", () => {
+  // Cookies are concatenated into a single `Cookie` header, so one bad value
+  // corrupts the line for all of them.
+  const tool = buildTool({
+    endpoint: "/products",
+    parameters: [
+      { name: "session", in: "cookie", required: false, type: "string" },
+      { name: "tenant", in: "cookie", required: false, type: "string" }
+    ]
+  });
+
+  assert.throws(
+    () => buildToolHttpRequest(tool, { session: "abc", tenant: "t1\r\nEvil: 1" }, target),
+    (error: unknown) => {
+      assert.ok(error instanceof ToolRequestBuildError);
+      assert.match(error.message, /tenant/);
+
+      return true;
+    }
+  );
+});
+
+test("ordinary header and cookie values are unaffected", () => {
+  const tool = buildTool({
+    endpoint: "/products",
+    parameters: [
+      { name: "x-warehouse", in: "header", required: false, type: "string" },
+      { name: "session", in: "cookie", required: false, type: "string" }
+    ]
+  });
+
+  const request = buildToolHttpRequest(tool, { "x-warehouse": "WH-1 (north)", session: "abc.def-123" }, target);
+
+  assert.equal(request.headers["x-warehouse"], "WH-1 (north)");
+  assert.equal(request.headers.Cookie, "session=abc.def-123");
+});
+
+test("path and query values are untouched by the header rule — they were already encoded", () => {
+  // A newline in a path or query value is escaped by encodeURIComponent and
+  // URLSearchParams respectively, so it was never a protocol hazard and must
+  // not start failing now.
+  const tool = buildTool({
+    endpoint: "/products/{sku}",
+    parameters: [
+      { name: "sku", in: "path", required: true, type: "string" },
+      { name: "q", in: "query", required: false, type: "string" }
+    ]
+  });
+
+  const request = buildToolHttpRequest(tool, { sku: "A\nB", q: "x\ny" }, target);
+
+  assert.match(request.url, /%0A/, "the newline is percent-encoded rather than rejected");
+  assert.doesNotMatch(request.url, /\n/);
+});

@@ -15,6 +15,45 @@ export class ToolRequestBuildError extends Error {}
 
 const CONTENT_TYPE_HEADER = "Content-Type";
 
+/**
+ * Characters that may never appear in a header value — Milestone 40.
+ *
+ * CR and LF terminate a header line, so a value carrying them is a request
+ * smuggling / response splitting attempt in any client that concatenates them
+ * blindly. NUL and the remaining C0 controls are rejected on the same
+ * principle: a header value is text, and none of them are.
+ *
+ * **This is defence in depth, not a live hole.** Node's `ClientRequest`
+ * validates header values itself and throws `ERR_INVALID_CHAR`, so the request
+ * never went out — but it failed *at the socket*, surfacing to the user as the
+ * Chapter 8 transport message "The application API could not be reached",
+ * which is untrue and unactionable. Catching it here makes the outcome the same
+ * (the call does not happen) and the reason accurate.
+ *
+ * Only headers and cookies need this. Path values go through
+ * `encodeURIComponent` and query values through `URLSearchParams`, both of which
+ * already encode these characters.
+ */
+const FORBIDDEN_HEADER_VALUE_CHARACTERS = /[\u0000-\u001F\u007F]/;
+
+/**
+ * Header and cookie values come from OpenAI's parameter extraction, which reads
+ * them out of a user's message — so they are user-influenced text reaching a
+ * protocol boundary, and are validated as such.
+ *
+ * Rejecting rather than stripping: a header silently shortened is a header that
+ * means something else, and the caller cannot tell. The tool call is refused
+ * with the parameter named, matching how an unfilled path template is handled
+ * two functions below.
+ */
+const assertHeaderValueIsSafe = (name: string, value: string): void => {
+  if (FORBIDDEN_HEADER_VALUE_CHARACTERS.test(value)) {
+    throw new ToolRequestBuildError(
+      `The value extracted for "${name}" contains characters that are not valid in an HTTP header.`
+    );
+  }
+};
+
 /** HTTP header names are case-insensitive — compare them normalized. */
 const toHeaderKey = (name: string): string => name.toLowerCase();
 
@@ -82,13 +121,25 @@ const buildHeaders = (tool: Tool, parameters: Readonly<Record<string, unknown>>)
     const value = parameters[parameter.name];
 
     if (isProvided(value)) {
-      headers[parameter.name] = toParameterString(value);
+      const headerValue = toParameterString(value);
+
+      assertHeaderValueIsSafe(parameter.name, headerValue);
+
+      headers[parameter.name] = headerValue;
     }
   }
 
   const cookies = parametersIn(tool.parameters, "cookie")
     .filter((parameter) => isProvided(parameters[parameter.name]))
-    .map((parameter) => `${parameter.name}=${toParameterString(parameters[parameter.name])}`);
+    .map((parameter) => {
+      const cookieValue = toParameterString(parameters[parameter.name]);
+
+      // Cookies are concatenated into one `Cookie` header, so a control
+      // character in any one of them corrupts the whole line.
+      assertHeaderValueIsSafe(parameter.name, cookieValue);
+
+      return `${parameter.name}=${cookieValue}`;
+    });
 
   if (cookies.length > 0) {
     headers.Cookie = cookies.join("; ");

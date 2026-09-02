@@ -963,10 +963,11 @@ test("a failed delivery still stores analytics and still notifies that the repor
   // Every downstream step of the flow ran anyway: the report *was* produced.
   assert.equal(calls.snapshots.length, 1);
   assert.equal(result.analytics.analyticsId, "ana-1");
-  assert.equal(
-    sent.some((record) => record.message.includes("has been generated")),
-    true
-  );
+  const generated = sent.find((record) => record.message.includes("has been generated"));
+
+  assert.ok(generated);
+  // Milestone 40: the one trigger the architecture gives a destination for.
+  assert.equal(generated.redirectPath, "/reports");
 });
 
 const buildUseCaseWithLogger = (

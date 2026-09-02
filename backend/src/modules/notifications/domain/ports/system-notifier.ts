@@ -23,6 +23,12 @@ export type SystemNotificationRecord = {
   permission: string;
   type?: NotificationType;
   message: string;
+  /**
+   * Milestone 40. Forwarded verbatim to every resolved recipient's own
+   * notification, so a fanned-out system notification points its whole audience
+   * at the same place. Absent means `null`, as on `NotificationRecord`.
+   */
+  redirectPath?: string | null;
 };
 
 /**
