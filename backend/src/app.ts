@@ -5,6 +5,7 @@ import { accessControlRoutes } from "./modules/ai-roles/routes/access-control.ro
 import { activityLogRoutes } from "./modules/activity-logs/routes/activity-log.routes.js";
 import { analyticsRoutes } from "./modules/analytics/routes/analytics.routes.js";
 import { chatRoutes } from "./modules/chat/routes/chat.routes.js";
+import { healthRoutes } from "./modules/health/routes/health.routes.js";
 import { integrationRoutes } from "./modules/integrations/routes/integration.routes.js";
 import { notificationRoutes } from "./modules/notifications/routes/notification.routes.js";
 import { reportRoutes } from "./modules/reports/routes/report.routes.js";
@@ -47,6 +48,23 @@ if (trustProxy !== undefined) {
 // logger mounted any later would miss the three failures most worth seeing, and
 // those responses would carry no `X-Request-Id` for a caller to quote.
 app.use(requestLogger());
+
+// Architecture_Design.excalidraw MIDDLEWARE ORDER (Milestone 38):
+//   Request → Operational Logger ├── GET /health ──► Health Controller
+//                                │                        │
+//                                ▼                        ▼
+//                          Pre-auth Rate Limit      Health Response
+//
+// Second, immediately after the logger, and the position is the point: a probe
+// still receives an `X-Request-Id` and still produces a completion log, while
+// sitting ahead of *everything* else — the pre-auth rate limit, `express.json`,
+// and every router. A probe carries no JWT and no body, and it must answer whether or not
+// Redis is reachable, so any middleware between here and the handler could only
+// make a healthy instance look unhealthy.
+//
+// It is a liveness probe and checks no dependency; see health.controller.ts for
+// why, which is a direct consequence of Milestone 36's fail-open behaviour.
+app.use(healthRoutes);
 
 // Architecture_Design.excalidraw MIDDLEWARE ORDER (Milestone 29):
 //   Request → Operational Logger → Pre-auth Rate Limit → JWT Authentication → …

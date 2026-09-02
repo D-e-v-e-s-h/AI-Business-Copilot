@@ -409,25 +409,38 @@ test("the operational logger is the very first middleware on the real app", () =
 
 /* ------------------------------------------------ Milestone 29: rate limiting */
 
-test("the pre-auth rate limiter is the second middleware on the real app, before express.json", () => {
-  // Architecture_Design.excalidraw MIDDLEWARE ORDER:
-  //   Request -> Operational Logger -> Pre-auth Rate Limit -> JWT Auth -> ...
+test("the pre-auth rate limiter follows the logger and the health branch, before express.json", () => {
+  // Architecture_Design.excalidraw MIDDLEWARE ORDER, as amended by Milestone 38:
+  //   Request -> Operational Logger |-- GET /health --> Health Controller
+  //                                 v
+  //                           Pre-auth Rate Limit -> JWT Auth -> ...
   //
   // Position is the guarantee again: mounted after express.json, a flood of
   // malformed bodies would be parsed before being shed; mounted before the
   // logger, a shed request would carry no requestId and produce no completion
-  // log.
+  // log. Milestone 38 inserts exactly one layer between the two — the health
+  // router — because a probe must answer before anything that could shed it.
   const layers = layersOf(app.router ?? (app as unknown as { _router: unknown })._router);
   const names = layers.map((layer) => (layer.handle as { name?: string } | undefined)?.name);
 
-  assert.deepEqual(
-    names.slice(0, 2),
-    ["requestLoggerMiddleware", "preAuthRateLimitMiddleware"],
-    "the operational logger must run first, then the pre-auth rate limiter"
-  );
-
+  const loggerIndex = names.indexOf("requestLoggerMiddleware");
+  const limiterIndex = names.indexOf("preAuthRateLimitMiddleware");
   const jsonIndex = names.findIndex((name) => name === "jsonParser");
-  assert.ok(jsonIndex > 1, "express.json must be registered after the pre-auth rate limiter");
+
+  assert.equal(loggerIndex, 0, "the operational logger must still run first");
+  assert.equal(limiterIndex, 2, "the pre-auth rate limiter must follow the logger and the health branch");
+  assert.ok(jsonIndex > limiterIndex, "express.json must be registered after the pre-auth rate limiter");
+
+  // The layer between them is the health router, and it carries the /health
+  // route: asserting the index alone would pass if something unrelated were
+  // inserted there.
+  const healthLayer = layers[1]!;
+
+  assert.deepEqual(
+    routeSignatures(nestedRouterOf(healthLayer)),
+    ["get /health"],
+    "the layer between the logger and the pre-auth limiter must be the health router"
+  );
 });
 
 test("every response carries an X-Request-Id, whatever its status", async () => {

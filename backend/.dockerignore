@@ -1,0 +1,50 @@
+# Build-context exclusions — Milestone 38.
+#
+# Without this file `docker build` copies the whole directory into the image,
+# and two of those copies are actively harmful rather than merely wasteful:
+#
+#   .env          — real secrets, baked into an image layer that anyone who can
+#                   pull the image can read. It is gitignored, which protects
+#                   the repository and does nothing at all for the image.
+#   node_modules  — built on the *host*. `canvas` ships platform-specific
+#                   binaries (on Windows, 45 bundled DLLs), so a host copy would
+#                   shadow the Linux build the image installs and break chart
+#                   rendering outright.
+#
+# Everything else here is size and cache hygiene.
+
+# Secrets. The negation keeps the documented template, which carries names only.
+.env
+.env.*
+!.env.example
+firebase-service-account*.json
+
+# Host-built native modules — see above.
+node_modules/
+
+# Rebuilt inside the image by `npm run build`; a stale host copy would win.
+dist/
+
+# Version control and tooling metadata.
+.git/
+.gitignore
+.dockerignore
+Dockerfile
+
+# Tests never run in the production image: it installs production dependencies
+# only, so `tsx` and the type packages the suite needs are absent by design.
+test/
+
+# Local noise.
+*.log
+coverage/
+npm-debug.log*
+
+# Documentation. The image serves an API; it does not need the manual.
+README.md
+
+# Firebase CLI inputs. These are deployed with the `firebase` CLI from a
+# workstation or CI, never from inside this image — see the README's Deployment
+# section for who applies them and when.
+firebase.json
+firestore.indexes.json
