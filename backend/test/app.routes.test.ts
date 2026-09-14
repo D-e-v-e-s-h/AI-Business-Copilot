@@ -409,26 +409,31 @@ test("the operational logger is the very first middleware on the real app", () =
 
 /* ------------------------------------------------ Milestone 29: rate limiting */
 
-test("the pre-auth rate limiter follows the logger and the health branch, before express.json", () => {
-  // Architecture_Design.excalidraw MIDDLEWARE ORDER, as amended by Milestone 38:
+test("the pre-auth rate limiter follows the logger, the health branch and CORS, before express.json", () => {
+  // Architecture_Design.excalidraw MIDDLEWARE ORDER, as amended by Milestones
+  // 38 and 42:
   //   Request -> Operational Logger |-- GET /health --> Health Controller
   //                                 v
-  //                           Pre-auth Rate Limit -> JWT Auth -> ...
+  //                               CORS -> Pre-auth Rate Limit -> JWT Auth -> ...
   //
   // Position is the guarantee again: mounted after express.json, a flood of
   // malformed bodies would be parsed before being shed; mounted before the
   // logger, a shed request would carry no requestId and produce no completion
-  // log. Milestone 38 inserts exactly one layer between the two — the health
-  // router — because a probe must answer before anything that could shed it.
+  // log. Milestone 38 inserts the health router, because a probe must answer
+  // before anything that could shed it; Milestone 42 inserts CORS, because a
+  // preflight carries no JWT and no body and must never be shed, parsed or
+  // authenticated.
   const layers = layersOf(app.router ?? (app as unknown as { _router: unknown })._router);
   const names = layers.map((layer) => (layer.handle as { name?: string } | undefined)?.name);
 
   const loggerIndex = names.indexOf("requestLoggerMiddleware");
+  const corsIndex = names.indexOf("corsMiddlewareHandler");
   const limiterIndex = names.indexOf("preAuthRateLimitMiddleware");
   const jsonIndex = names.findIndex((name) => name === "jsonParser");
 
   assert.equal(loggerIndex, 0, "the operational logger must still run first");
-  assert.equal(limiterIndex, 2, "the pre-auth rate limiter must follow the logger and the health branch");
+  assert.equal(corsIndex, 2, "CORS must follow the logger and the health branch");
+  assert.equal(limiterIndex, 3, "the pre-auth rate limiter must follow CORS");
   assert.ok(jsonIndex > limiterIndex, "express.json must be registered after the pre-auth rate limiter");
 
   // The layer between them is the health router, and it carries the /health
@@ -439,8 +444,81 @@ test("the pre-auth rate limiter follows the logger and the health branch, before
   assert.deepEqual(
     routeSignatures(nestedRouterOf(healthLayer)),
     ["get /health"],
-    "the layer between the logger and the pre-auth limiter must be the health router"
+    "the layer between the logger and CORS must be the health router"
   );
+});
+
+/* --------------------------------------------------- Milestone 42: CORS */
+
+test("a preflight on the real app is answered before auth, the rate limit and every router", async () => {
+  // The end-to-end version of the order assertion above. Mounted anywhere later,
+  // this OPTIONS would be answered 401 by the authenticator — it carries no JWT,
+  // because the browser has not made the real request yet.
+  const original = process.env.ALLOWED_ORIGINS;
+  process.env.ALLOWED_ORIGINS = "http://localhost:3000";
+
+  try {
+    const allowed = await request(app, "/api/reports", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:3000", "Access-Control-Request-Method": "GET" }
+    });
+
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers["access-control-allow-origin"], "http://localhost:3000");
+    assert.equal(
+      allowed.headers["access-control-expose-headers"],
+      "X-Request-Id, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After"
+    );
+    assert.equal(allowed.headers["access-control-allow-headers"], "Authorization, Content-Type, X-Request-Id");
+    assert.ok(Number(allowed.headers["access-control-max-age"]) > 0);
+    assert.equal(allowed.headers["access-control-allow-credentials"], undefined);
+
+    // Still logged and correlatable: CORS sits after the operational logger.
+    assert.ok(allowed.headers["x-request-id"]);
+
+    const refused = await request(app, "/api/reports", {
+      method: "OPTIONS",
+      headers: { Origin: "https://attacker.example", "Access-Control-Request-Method": "GET" }
+    });
+
+    assert.equal(refused.status, 204);
+    assert.equal(refused.headers["access-control-allow-origin"], undefined);
+  } finally {
+    if (original === undefined) {
+      delete process.env.ALLOWED_ORIGINS;
+    } else {
+      process.env.ALLOWED_ORIGINS = original;
+    }
+  }
+});
+
+test("a disallowed origin still gets the normal response, because CORS is not authorization", async () => {
+  const original = process.env.ALLOWED_ORIGINS;
+  process.env.ALLOWED_ORIGINS = "http://localhost:3000";
+
+  try {
+    // 401 is what this path returns without a token; the point is that CORS did
+    // not turn it into something else for a non-browser caller.
+    const response = await request(app, "/api/analytics", { headers: { Origin: "https://attacker.example" } });
+
+    assert.equal(response.status, 401);
+    assert.equal(response.headers["access-control-allow-origin"], undefined);
+    assert.match(response.headers.vary ?? "", /Origin/);
+  } finally {
+    if (original === undefined) {
+      delete process.env.ALLOWED_ORIGINS;
+    } else {
+      process.env.ALLOWED_ORIGINS = original;
+    }
+  }
+});
+
+test("/health sits above CORS and is unaffected by it", async () => {
+  // An operational probe, not part of the browser-facing API surface.
+  const response = await request(app, "/health", { headers: { Origin: "https://attacker.example" } });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["access-control-allow-origin"], undefined);
 });
 
 test("every response carries an X-Request-Id, whatever its status", async () => {

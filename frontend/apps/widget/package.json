@@ -1,0 +1,35 @@
+{
+  "name": "@copilot/widget",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Embeddable AI Business Copilot chat widget (React + Vite library build).",
+  "main": "./dist/widget.js",
+  "exports": {
+    "./dist/widget.js": "./dist/widget.js",
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "files": ["dist"],
+  "scripts": {
+    "dev": "vite build --watch",
+    "serve": "vite --port 3002",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@copilot/api-client": "workspace:*",
+    "@copilot/types": "workspace:*",
+    "@copilot/ui": "workspace:*",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.0"
+  }
+}

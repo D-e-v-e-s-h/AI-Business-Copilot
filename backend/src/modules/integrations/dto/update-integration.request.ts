@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { APPLICATION_TYPES, AUTHENTICATION_TYPES } from "../domain/entities/integration.entity.js";
 import { findOutboundUrlError } from "../domain/services/outbound-address.service.js";
+import { allowedOriginsSchema } from "./create-integration.request.js";
 import { validateCredentialsShape } from "./credentials.schema.js";
 
 export const updateIntegrationRequestSchema = z
@@ -38,6 +39,7 @@ export const updateIntegrationRequestSchema = z
           ctx.addIssue({ code: z.ZodIssueCode.custom, message: error });
         }
       }).optional(),
+    allowedOrigins: allowedOriginsSchema.optional(),
     authenticationType: z.enum(AUTHENTICATION_TYPES).optional(),
     credentials: z.record(z.string(), z.string()).optional(),
     injectSettings: z.boolean().optional(),

@@ -2,6 +2,8 @@ import "dotenv/config";
 
 import { z } from "zod";
 
+import { allowedOriginsSchema } from "./cors.js";
+
 import { embeddingDimensionsSchema, embeddingModelSchema } from "./embedding.js";
 import { logLevelSchema } from "./logger.js";
 import { reportWorkerConcurrencySchema, swaggerSyncWorkerConcurrencySchema } from "./queue.js";
@@ -22,7 +24,15 @@ import {
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  // Architecture_Design.excalidraw, LOCAL DEVELOPMENT / DEMO FLOW puts this
+  // process on 5000 and the dashboard on 3000. The default matched the
+  // dashboard's port until Milestone 42, which meant a developer who set no
+  // PORT at all collided with the frontend the canvas puts beside it.
+  PORT: z.coerce.number().int().min(1).max(65_535).default(5000),
+  // Milestone 42 — CORS. Declared here so a malformed origin fails startup with
+  // the variable named; `config/cors.ts` reads `process.env` directly, because
+  // `app.ts` is imported by tests that never load an environment.
+  ALLOWED_ORIGINS: allowedOriginsSchema,
   // Milestone 28 — operational logging. Optional, defaulting to `info`, so no
   // deployment has to set it. Declared here so an unrecognised value fails
   // startup with a named variable; `config/logger.ts` reads `process.env`

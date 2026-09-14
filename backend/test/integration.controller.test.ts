@@ -292,6 +292,9 @@ test("PATCH /integrations/:integrationId - updates and returns the integration",
     userId: "user-1",
     integrationId: "int-1",
     applicationName: "Renamed",
+    // Milestone 42: a PATCH that does not mention allowedOrigins leaves the
+    // stored list alone, so the use case receives undefined rather than [].
+    allowedOrigins: undefined,
     applicationType: undefined,
     baseApiUrl: undefined,
     swaggerUrl: undefined,

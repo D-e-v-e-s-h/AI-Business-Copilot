@@ -1,0 +1,14 @@
+/**
+ * Shared API-facing types.
+ *
+ * ARCHITECTURAL RULE (Architecture_Design.excalidraw): these represent API DTOs
+ * only, never backend Firestore models. Nothing here is derived from a
+ * persistence shape, and nothing here may depend on an app.
+ */
+
+export * from "./api";
+export * from "./application";
+export * from "./chat";
+export * from "./analytics";
+export * from "./report";
+export * from "./notification";

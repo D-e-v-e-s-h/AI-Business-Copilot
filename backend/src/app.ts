@@ -12,6 +12,7 @@ import { reportRoutes } from "./modules/reports/routes/report.routes.js";
 import { reportSettingsRoutes } from "./modules/report-settings/routes/report-settings.routes.js";
 import { AppError } from "./shared/errors/app-error.js";
 import { ERROR_CODES } from "./shared/errors/error-codes.js";
+import { corsMiddleware } from "./shared/middleware/cors.middleware.js";
 import { errorMiddleware } from "./shared/middleware/error.middleware.js";
 import { requestLogger } from "./shared/middleware/logger.middleware.js";
 import { preAuthRateLimit } from "./shared/middleware/rateLimit.middleware.js";
@@ -66,8 +67,21 @@ app.use(requestLogger());
 // why, which is a direct consequence of Milestone 36's fail-open behaviour.
 app.use(healthRoutes);
 
+// Architecture_Design.excalidraw MIDDLEWARE ORDER (Milestone 42):
+//   Request → Operational Logger → CORS → Pre-auth Rate Limit → JWT Auth → …
+//
+// Third, after the health branch and deliberately ahead of the rate limit, the
+// body parser and every router. A CORS preflight is an `OPTIONS` carrying no
+// JWT and no body: mounted any later it would be rate limited, parsed or
+// answered 401, and every browser request in the product would fail on a
+// question the browser only asked in advance.
+//
+// `/health` sits above it and gets no CORS headers, which is correct — it is an
+// operational probe, not part of the browser-facing API surface.
+app.use(corsMiddleware());
+
 // Architecture_Design.excalidraw MIDDLEWARE ORDER (Milestone 29):
-//   Request → Operational Logger → Pre-auth Rate Limit → JWT Authentication → …
+//   Request → Operational Logger → CORS → Pre-auth Rate Limit → JWT Auth → …
 //
 // Second, and deliberately still ahead of `express.json`: a flood of malformed
 // bodies, unknown paths or unauthenticated probes should be shed before a body

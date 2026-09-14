@@ -59,7 +59,7 @@ Two separate planes that never mix:
 - **OAuth2 is currently unsupported.** `OAUTH2` is a valid `authenticationType`, but the architecture defines no token-exchange flow (grant type, request encoding, caching/refresh), so no access token can be obtained. Tool execution **fails closed** for OAuth2 integrations rather than sending an unauthenticated request. `NONE`, `BEARER`, and `API_KEY` are supported.
 - Per-user access control is enforced by the Copilot's AI RBAC layer; the main application remains the final authority over its own data.
 
-## Implemented modules (M1–M40)
+## Implemented modules (M1–M42)
 
 | Feature | Milestone | Notes |
 |---|---|---|
@@ -105,6 +105,32 @@ Two separate planes that never mix:
 | **Header sanitisation & notification destinations** | 40 | Control characters are refused in outbound tool header and cookie values, naming the parameter; the Report Generated notification carries the one `redirectPath` the architecture defines |
 | **BullMQ queue error logging** | 39 | Every `Queue` gets an `error` listener, so a Redis outage no longer reaches BullMQ's raw `console.error` fallback; repeats are throttled to one line per message per minute, carrying a `suppressedCount` |
 | **Chat request deadline** | 37 | A chat turn is bounded at 60 seconds and genuinely cancelled at it — an `AbortSignal` reaches the OpenAI calls, the query embedding and the outbound tool request — answering 504 `GATEWAY_TIMEOUT` and leaving a FAILED AI message |
+
+### CORS & origin policy (Milestone 42)
+
+`Architecture_Design.excalidraw`, "CORS/ORIGIN POLICY", and the amended MIDDLEWARE ORDER:
+
+```
+Request → Operational Logger → CORS → Pre-auth Rate Limit → JWT Auth → …
+```
+
+Two origin sources, split along the line the architecture draws:
+
+| Caller | Origins come from | Why |
+|---|---|---|
+| Admin dashboard, demo-host | `ALLOWED_ORIGINS` env var | A closed set the operator knows at deploy time |
+| Embedded widget | the integration's own `allowedOrigins` | An open set only the customer knows, and it moves when their site does |
+
+- **Position is the guarantee.** A preflight is an `OPTIONS` carrying no JWT and no body. Mounted after authentication it would be answered 401 and every browser request in the product would fail; mounted after the rate limit, a browser would be told 429 for a request it had only asked permission to send. It still sits *after* the logger, so a preflight is correlatable like anything else. `/health` sits above it and gets no CORS headers — an operational probe is not part of the browser-facing API surface.
+- **Not an authorization boundary.** CORS is browser-enforced and any non-browser client can send any `Origin`. A disallowed origin is therefore answered **normally**, without the header — refusing it here would break every server-to-server and curl caller while stopping nothing a browser was not already stopping. The JWT still decides every request.
+- **The specific origin is reflected, never `*`.** `*` cannot be narrowed later without breaking every customer, and it would discard the per-integration decision.
+- `credentials: false` — no `Access-Control-Allow-Credentials`. Authentication is a Bearer token the host application supplies per request; the Copilot sets no cookie and reads none.
+- **Allowed request headers:** `Authorization`, `Content-Type`, `X-Request-Id`. **Exposed response headers:** `X-Request-Id`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `Retry-After` — without these a browser client cannot read the correlation id it is told to quote, nor pace itself against the rate limit.
+- `Access-Control-Max-Age` is set (600s), because a widget preflight costs one cross-tenant Firestore read.
+- **Matching is exact**, never a prefix or subdomain rule: `https://app.customer.com.attacker.example` starts with an allowed origin's text, and a prefix check is how that becomes allowed. `Vary: Origin` is set on every response, including refused ones, so a cache cannot serve one site's allowed response to another.
+- **`allowedOrigins` is consulted only on the widget's own route shape** (`/api/chat/applications/:applicationId/...`), so a customer's registered origin can never unlock `/api/access-control` or any other platform surface. A lookup failure refuses the origin rather than failing the request, so a Firestore outage does not turn every browser request into a 500.
+- **Backwards compatibility:** every integration created before this milestone has no `allowedOrigins` field. It reads back as `[]` — the closed state the architecture defines — so an existing customer's widget stays blocked until an origin is registered deliberately. A stored non-array is treated the same way rather than trusted.
+- `findAllowedOriginsByApplicationId` is the **second deliberate cross-tenant read**, on the Milestone 16 precedent: a preflight carries no JWT, so there is no `companyId` to scope by. It returns the origin list only — never an `Integration` — so no credential, Swagger URL or status is one field access away from an unauthenticated code path. Internal-only: no controller, route, DTO or permission reaches it.
 
 ### Header sanitisation & notification destinations (Milestone 40)
 
@@ -826,6 +852,8 @@ All routes require `authenticateJwt` → `requirePermission(...)` → Zod valida
 
 **Integrations** — `/api/integrations`
 
+`POST` and `PATCH` accept an optional `allowedOrigins: string[]` — the browser origins permitted to call this application's chat API (Milestone 42). Omitted on create it defaults to `[]`, which permits none; on `PATCH` it **replaces** the stored list rather than merging, because that is the only way to revoke an origin.
+
 | Method | Path | Permission |
 |---|---|---|
 | POST | `/` | `integration:create` |
@@ -1024,7 +1052,8 @@ Validated at startup with Zod — the process exits on invalid configuration.
 | Variable | Required | Purpose |
 |---|---|---|
 | `NODE_ENV` | no | `development` (default), `test`, or `production` |
-| `PORT` | no | Server port; defaults to `3000` |
+| `PORT` | no | Server port; defaults to `5000`, the port `Architecture_Design.excalidraw` puts this process on (the dashboard takes 3000) |
+| `ALLOWED_ORIGINS` | no | Comma-separated **platform** browser origins permitted to call this API — the admin dashboard, and demo-host locally. Each entry must be an exact serialized origin (`scheme://host[:port]`, no trailing slash, no path). Unset means an empty list, which permits no browser origin. Widget origins are **not** set here: they live on each integration's own `allowedOrigins` |
 | `LOG_LEVEL` | no | Operational log level: `error`, `warn`, `info` (default) or `debug`. JSON Lines on stdout/stderr only — never Firestore, and separate from the `activity_logs` audit trail |
 | `FIREBASE_PROJECT_ID` | **yes** | Firebase project for the Admin SDK / Firestore |
 | `FIREBASE_STORAGE_BUCKET` | **yes** | Cloud Storage bucket generated PDF reports are written to. A bucket *name*, not a URL. Required rather than opt-in: `Store Report` gates delivery, so an unconfigured deployment could not produce a report at all |
@@ -1089,6 +1118,9 @@ The image is self-contained; the services it talks to are not. None of the follo
 | 8 | **More than 10 seconds between SIGTERM and SIGKILL** | Otherwise the drain is pre-empted and shutdown reverts to being cut off mid-flight | M33 |
 | 9 | **Application-default credentials** — a mounted service-account key or workload identity | `infrastructure/firestore/client.ts` calls `applicationDefault()` | M3 |
 | 10 | **At least one instance always running** | The BullMQ workers are in-process: scaling to zero stops scheduled reports and the six-hourly Swagger sync entirely | M16 / M18 |
+| 11 | **`ALLOWED_ORIGINS`** set in any environment serving the dashboard or demo-host in a browser | It must list the permitted **platform** origins. Unset, no browser origin receives CORS permission and the dashboard cannot reach this API at all. **Widget origins are not set here** — they are controlled separately, per integration, through `allowedOrigins` | M42 |
+
+Requirement 11 fails visibly rather than silently: a dashboard that cannot reach its API is obvious on first load. That is the intended trade — the alternative default, an API any website may call, is not visible at all.
 
 Requirement 10 is the one most easily missed on a request-scoped platform. The scheduler is a BullMQ repeat job registered at process start, so an instance that is not running is not scheduling.
 

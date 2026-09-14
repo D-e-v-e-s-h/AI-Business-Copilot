@@ -134,3 +134,17 @@ export const getScanIntegrationsForSyncUseCase = (): ScanIntegrationsForSyncUseC
 
 export const getRunSwaggerSyncJobUseCase = (): RunSwaggerSyncJobUseCase =>
   new RunSwaggerSyncJobUseCase(getSwaggerSyncUseCase());
+
+/**
+ * Milestone 42 — CORS. Handed to `cors.middleware.ts` as a bare function rather
+ * than a repository or a use case, because the caller runs before
+ * authentication: the narrowest thing that answers the question is the only
+ * thing it should be able to reach.
+ *
+ * Internal-only. No controller, route, DTO or permission reaches it.
+ */
+export const getFindAllowedOriginsForApplication = (): ((applicationId: string) => Promise<string[] | null>) => {
+  const repository = getIntegrationRepository();
+
+  return async (applicationId) => repository.findAllowedOriginsByApplicationId(applicationId);
+};

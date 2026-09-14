@@ -82,6 +82,14 @@ export interface Integration {
   applicationType: ApplicationType;
   baseApiUrl: string;
   swaggerUrl: string;
+  /**
+   * Browser origins permitted to call this application's chat API
+   * (Architecture_Design.excalidraw, Collection 1). An empty array means no
+   * browser origin is permitted — which is the value every integration created
+   * before Milestone 42 reads back as, so an existing customer's widget stays
+   * blocked until an origin is registered deliberately.
+   */
+  allowedOrigins: string[];
   authenticationType: AuthenticationType;
   credentials: IntegrationCredentials | null;
   injectSettings: boolean;

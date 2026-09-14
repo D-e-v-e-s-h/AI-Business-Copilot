@@ -1,0 +1,14 @@
+# The frontend is its own pnpm workspace root. `backend/` is deliberately NOT a
+# member: it keeps its own npm setup and its own lockfile, and nothing here
+# installs, builds or modifies it.
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm is a local devDependency so that Turborepo can find a package-manager
+# binary through node_modules/.bin. Without it, `turbo run <task>` fails with
+# "Unable to find package manager binary" on any machine where the global
+# corepack shim was never installed - which needs administrator rights on
+# Windows and is not a reasonable prerequisite for `pnpm install`.
+allowBuilds:
+  pnpm: true

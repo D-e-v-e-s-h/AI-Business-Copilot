@@ -11,6 +11,7 @@ import type {
   IntegrationCredentials
 } from "../domain/entities/integration.entity.js";
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
+import { normaliseAllowedOrigins } from "../domain/services/browser-origin.service.js";
 
 export type CreateIntegrationInput = {
   companyId: string;
@@ -20,6 +21,13 @@ export type CreateIntegrationInput = {
   applicationType: ApplicationType;
   baseApiUrl: string;
   swaggerUrl: string;
+  /**
+   * Optional, and an omitted list is the *closed* state rather than an open
+   * one: the architecture defines an empty array as permitting no browser
+   * origin, so an owner who registers an application before knowing where the
+   * widget will live cannot accidentally create an unrestricted one.
+   */
+  allowedOrigins?: string[];
   authenticationType: AuthenticationType;
   credentials: IntegrationCredentials | null;
   injectSettings: boolean;
@@ -60,6 +68,7 @@ export class CreateIntegrationUseCase {
       applicationType: input.applicationType,
       baseApiUrl: input.baseApiUrl,
       swaggerUrl: input.swaggerUrl,
+      allowedOrigins: normaliseAllowedOrigins(input.allowedOrigins ?? []),
       authenticationType: input.authenticationType,
       credentials: input.credentials,
       injectSettings: input.injectSettings,

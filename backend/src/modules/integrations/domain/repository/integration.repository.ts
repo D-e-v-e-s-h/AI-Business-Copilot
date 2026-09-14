@@ -29,4 +29,19 @@ export interface IntegrationRepository {
    * the worker can re-read it tenant-scoped before doing anything.
    */
   listSyncableAcrossCompanies(): Promise<Integration[]>;
+
+  /**
+   * Milestone 42 — CORS. The second deliberate cross-tenant read, on the
+   * Milestone 16 precedent and for the same reason: a CORS preflight is an
+   * unauthenticated `OPTIONS` carrying no JWT, so there is no `companyId` to
+   * scope by and the applicationId in the path is all there is.
+   *
+   * Returns only the origin list, never an Integration: the caller runs before
+   * authentication, and handing it credentials, a Swagger URL or a status would
+   * put tenant data one field access away from an unauthenticated code path.
+   * `null` distinguishes "no such application" from "registers no origins".
+   *
+   * Internal-only. No controller, route, DTO or permission reaches it.
+   */
+  findAllowedOriginsByApplicationId(applicationId: string): Promise<string[] | null>;
 }

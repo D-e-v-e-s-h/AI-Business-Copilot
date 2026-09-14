@@ -39,6 +39,7 @@ export const createIntegrationController = (createIntegration?: Pick<CreateInteg
       applicationType: body.applicationType,
       baseApiUrl: body.baseApiUrl,
       swaggerUrl: body.swaggerUrl,
+      allowedOrigins: body.allowedOrigins ?? [],
       authenticationType: body.authenticationType,
       credentials: parseCredentials(body.authenticationType, body.credentials),
       injectSettings: body.injectSettings,
@@ -103,6 +104,7 @@ export const updateIntegrationController = (updateIntegration?: Pick<UpdateInteg
       applicationType: body.applicationType,
       baseApiUrl: body.baseApiUrl,
       swaggerUrl: body.swaggerUrl,
+      allowedOrigins: body.allowedOrigins,
       authenticationType: body.authenticationType,
       credentials:
         body.authenticationType !== undefined ? parseCredentials(body.authenticationType, body.credentials) : undefined,

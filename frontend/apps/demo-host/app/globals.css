@@ -1,0 +1,32 @@
+/*
+ * Deliberately plain and a little generic: this page stands in for an arbitrary
+ * customer website, and the widget has to survive whatever a customer's CSS
+ * does. That is what the Shadow DOM is for.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 48px 24px;
+  color: #1c1f24;
+  background: #f3f4f6;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.7;
+}
+
+main {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #e5e7eb;
+  padding: 1px 5px;
+  border-radius: 3px;
+}

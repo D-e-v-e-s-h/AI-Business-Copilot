@@ -17,6 +17,7 @@ export interface IntegrationResponse {
   applicationType: ApplicationType;
   baseApiUrl: string;
   swaggerUrl: string;
+  allowedOrigins: string[];
   authenticationType: AuthenticationType;
   hasCredentials: boolean;
   injectSettings: boolean;
@@ -34,6 +35,7 @@ export const toIntegrationResponse = (integration: Integration): IntegrationResp
   applicationType: integration.applicationType,
   baseApiUrl: integration.baseApiUrl,
   swaggerUrl: integration.swaggerUrl,
+  allowedOrigins: integration.allowedOrigins,
   authenticationType: integration.authenticationType,
   hasCredentials: integration.credentials !== null,
   injectSettings: integration.injectSettings,

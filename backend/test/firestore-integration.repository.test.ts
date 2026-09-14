@@ -71,6 +71,7 @@ const sample: Integration = {
   applicationType: "INVENTORY",
   baseApiUrl: "https://inventory.company.com/api",
   swaggerUrl: "https://inventory.company.com/swagger.json",
+  allowedOrigins: ["https://app.company.com"],
   authenticationType: "BEARER",
   credentials: { bearerToken: "secret-token" },
   injectSettings: false,

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Widget dev harness</title>
+  </head>
+  <body>
+    <h1>AI Business Copilot widget — local dev harness</h1>
+    <p>
+      This page exists only to render the widget while developing it. It is not part of the library
+      build, and it is not a customer application. For the realistic integration path — a simulated
+      customer app supplying its own session — use <code>apps/demo-host</code> instead.
+    </p>
+
+    <script type="module">
+      import { init } from "./src/index.ts";
+
+      init({
+        applicationId: "local-dev-application",
+        // Dev harness placeholder, not a login and not a real credential. The
+        // backend will reject it; that is the expected outcome here. A usable
+        // token comes from a real customer application, or from demo-host's
+        // documented development fixture.
+        tokenProvider: async () => "local-dev-placeholder-token",
+        apiBaseUrl: "http://localhost:5000"
+      });
+    </script>
+  </body>
+</html>

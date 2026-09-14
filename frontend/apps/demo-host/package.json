@@ -1,0 +1,29 @@
+{
+  "name": "@copilot/demo-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local simulated customer application used to test the embeddable widget.",
+  "scripts": {
+    "copy:widget": "node scripts/copy-widget.mjs",
+    "predev": "node scripts/copy-widget.mjs",
+    "dev": "next dev --port 3001",
+    "prebuild": "node scripts/copy-widget.mjs",
+    "build": "next build",
+    "start": "next start --port 3001",
+    "typecheck": "tsc --noEmit",
+    "clean": "node -e \"require('node:fs').rmSync('.next',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@copilot/widget": "workspace:*",
+    "next": "^16.3.5",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  }
+}

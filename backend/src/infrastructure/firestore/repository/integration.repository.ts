@@ -11,6 +11,16 @@ import type { CredentialsCipher } from "../../crypto/credentials-cipher.js";
 
 const INTEGRATIONS_COLLECTION = "integrations";
 
+/**
+ * Every integration created before Milestone 42 has no `allowedOrigins` field
+ * at all. Reading that as `undefined` would put `undefined` into an
+ * `Integration` typed `string[]`, so it is normalised to the closed value the
+ * architecture defines — an empty array permits no browser origin. A stored
+ * non-array is treated the same way rather than trusted.
+ */
+const toAllowedOrigins = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+
 export interface IntegrationFirestoreDocumentSnapshot {
   exists: boolean;
   data(): Record<string, unknown> | undefined;
@@ -141,6 +151,22 @@ export class FirestoreIntegrationRepository implements IntegrationRepository {
     );
   }
 
+  /**
+   * Milestone 42 — CORS. Cross-tenant by necessity: the caller is a preflight
+   * with no JWT. Reads the one field it needs and returns nothing else.
+   */
+  public async findAllowedOriginsByApplicationId(applicationId: string): Promise<string[] | null> {
+    const snapshot = await this.firestoreClient.collection(INTEGRATIONS_COLLECTION).doc(applicationId).get();
+
+    if (!snapshot.exists) {
+      return null;
+    }
+
+    const data = snapshot.data();
+
+    return data ? toAllowedOrigins(data.allowedOrigins) : null;
+  }
+
   private toDocument(integration: Integration): Record<string, unknown> {
     return {
       ...integration,
@@ -153,6 +179,7 @@ export class FirestoreIntegrationRepository implements IntegrationRepository {
 
     return {
       ...data,
+      allowedOrigins: toAllowedOrigins(data.allowedOrigins),
       credentials: typeof credentials === "string" ? this.cipher.decrypt(credentials) : null
     } as Integration;
   }

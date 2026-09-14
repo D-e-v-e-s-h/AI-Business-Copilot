@@ -1,0 +1,17 @@
+{
+  "name": "@copilot/types",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared API-facing types for the AI Business Copilot frontend.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

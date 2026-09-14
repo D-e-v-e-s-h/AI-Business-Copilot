@@ -8,6 +8,7 @@ import type {
   IntegrationCredentials
 } from "../domain/entities/integration.entity.js";
 import type { IntegrationRepository } from "../domain/repository/integration.repository.js";
+import { normaliseAllowedOrigins } from "../domain/services/browser-origin.service.js";
 
 export type UpdateIntegrationInput = {
   companyId: string;
@@ -18,6 +19,7 @@ export type UpdateIntegrationInput = {
   applicationType?: ApplicationType;
   baseApiUrl?: string;
   swaggerUrl?: string;
+  allowedOrigins?: string[];
   authenticationType?: AuthenticationType;
   credentials?: IntegrationCredentials | null;
   injectSettings?: boolean;
@@ -69,6 +71,10 @@ export class UpdateIntegrationUseCase {
       applicationType: input.applicationType ?? existing.applicationType,
       baseApiUrl: input.baseApiUrl ?? existing.baseApiUrl,
       swaggerUrl: input.swaggerUrl ?? existing.swaggerUrl,
+      // Full replacement, not a merge: an owner revoking an origin sends the
+      // list without it, and there is no other way to remove one.
+      allowedOrigins:
+        input.allowedOrigins !== undefined ? normaliseAllowedOrigins(input.allowedOrigins) : existing.allowedOrigins,
       authenticationType: input.authenticationType ?? existing.authenticationType,
       credentials: input.authenticationType !== undefined ? (input.credentials ?? null) : existing.credentials,
       injectSettings: input.injectSettings ?? existing.injectSettings,
