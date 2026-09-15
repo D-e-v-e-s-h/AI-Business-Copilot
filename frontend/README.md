@@ -139,5 +139,7 @@ happens once at startup, so rebuild and re-copy after changing widget code.
 
 Deliberately absent:
 
-- Chat itself — the widget mounts, isolates and renders a placeholder panel
-- Eight of the nine dashboard sections; **Applications is implemented** (Milestone 43)
+- Widget chat — the widget mounts, isolates and renders a placeholder panel
+- Seven of the nine dashboard sections; **Applications** (Milestone 43) and
+  **Chat** (Milestone 44) are implemented
+- Streaming / WebSockets — the architecture defines no event contract

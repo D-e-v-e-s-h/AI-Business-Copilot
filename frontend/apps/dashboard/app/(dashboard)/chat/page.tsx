@@ -1,13 +1,9 @@
-import { Card } from "@copilot/ui";
+import { ChatWorkspace } from "../../../features/chat/chat-workspace";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Chat. A thin Server Component: the workspace holds the selected application,
+ * conversation and composer state, so the client boundary starts one level down.
  */
-const ChatPage = () => (
-  <Card
-    title="Chat"
-    description="Will read GET /api/chat/conversations and POST /api/chat/applications/:applicationId/messages."
-  />
-);
+const ChatPage = () => <ChatWorkspace />;
 
 export default ChatPage;

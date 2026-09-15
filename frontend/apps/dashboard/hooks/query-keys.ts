@@ -1,4 +1,4 @@
-import type { ListApplicationsQuery } from "@copilot/types";
+import type { ListApplicationsQuery, ListConversationsQuery } from "@copilot/types";
 
 /**
  * TanStack Query cache keys, defined in one place so an invalidation after a
@@ -16,5 +16,23 @@ export const queryKeys = {
     list: (query: ListApplicationsQuery) => [...queryKeys.applications.lists(), query] as const,
     details: () => [...queryKeys.applications.all, "detail"] as const,
     detail: (integrationId: string) => [...queryKeys.applications.details(), integrationId] as const
+  },
+  conversations: {
+    all: ["conversations"] as const,
+    lists: () => [...queryKeys.conversations.all, "list"] as const,
+    list: (query: ListConversationsQuery) => [...queryKeys.conversations.lists(), query] as const,
+    details: () => [...queryKeys.conversations.all, "detail"] as const,
+    detail: (conversationId: string) => [...queryKeys.conversations.details(), conversationId] as const
+  },
+  messages: {
+    all: ["messages"] as const,
+    /**
+     * Every page of one conversation's transcript shares this prefix, so
+     * sending a message can invalidate the whole transcript at once — a new turn
+     * adds two messages and can therefore change which page anything sits on.
+     */
+    conversation: (conversationId: string) => [...queryKeys.messages.all, conversationId] as const,
+    page: (conversationId: string, page: number | "last") =>
+      [...queryKeys.messages.conversation(conversationId), page] as const
   }
 } as const;

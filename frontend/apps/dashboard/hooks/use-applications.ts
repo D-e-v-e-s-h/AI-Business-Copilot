@@ -19,6 +19,13 @@ import { useIntegrationsApi } from "./use-integrations-api";
 
 export const DEFAULT_PAGE_SIZE = 20;
 
+/**
+ * The largest page the backend's list query accepts (`limit` is capped at 100).
+ * Used where a caller needs the whole set rather than a page of it — a picker,
+ * say — instead of silently showing only the first twenty.
+ */
+export const MAX_PAGE_SIZE = 100;
+
 export const useApplications = (query: ListApplicationsQuery): UseQueryResult<ApiPaginatedResponse<Application>> => {
   const api = useIntegrationsApi();
 
