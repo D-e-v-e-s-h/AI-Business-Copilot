@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { QueryProvider } from "./query-provider";
+import { ToastProvider } from "./toast-provider";
 import { TokenProviderProvider } from "./token-provider";
 
 /**
@@ -12,6 +13,8 @@ import { TokenProviderProvider } from "./token-provider";
  */
 export const AppProviders = ({ children }: { children: ReactNode }) => (
   <TokenProviderProvider>
-    <QueryProvider>{children}</QueryProvider>
+    <QueryProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryProvider>
   </TokenProviderProvider>
 );

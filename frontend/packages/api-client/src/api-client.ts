@@ -45,10 +45,16 @@ export interface RequestOptions {
   query?: Record<string, QueryValue>;
   /**
    * "json" unwraps the frozen {success, message, data} envelope and returns
-   * data. "blob" is for the one binary endpoint - GET /api/reports/:reportId
-   * returns application/pdf, not an envelope. "raw" returns the Response.
+   * data. "envelope" returns the whole parsed envelope instead, which is how a
+   * list endpoint's `pagination` block - and notifications' `unreadCount` -
+   * survive the call; unwrapping to `data` discards them, and a pager cannot be
+   * rendered from the page it is paging. "blob" is for the one binary endpoint
+   * - GET /api/reports/:reportId returns application/pdf, not an envelope.
+   * "raw" returns the Response.
+   *
+   * "json" remains the default, so every existing caller is unaffected.
    */
-  expect?: "json" | "blob" | "raw";
+  expect?: "json" | "envelope" | "blob" | "raw";
   headers?: Record<string, string>;
   /** Caller cancellation, combined with the timeout rather than replacing it. */
   signal?: AbortSignal;
@@ -58,6 +64,7 @@ export interface RequestOptions {
 export interface ApiClient {
   readonly baseUrl: string;
   request<TData>(path: string, options?: RequestOptions & { expect?: "json" }): Promise<TData>;
+  request<TEnvelope>(path: string, options: RequestOptions & { expect: "envelope" }): Promise<TEnvelope>;
   request(path: string, options: RequestOptions & { expect: "blob" }): Promise<Blob>;
   request(path: string, options: RequestOptions & { expect: "raw" }): Promise<Response>;
 }
@@ -219,7 +226,9 @@ export const createApiClient = (config: ApiClientConfig): ApiClient => {
       });
     }
 
-    return envelope.data;
+    // "envelope" keeps the pagination block and any sibling field the endpoint
+    // adds; "json" unwraps to `data` as it always has.
+    return options.expect === "envelope" ? envelope : envelope.data;
   };
 
   return {

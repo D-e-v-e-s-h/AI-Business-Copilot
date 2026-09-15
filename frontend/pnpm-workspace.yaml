@@ -11,4 +11,6 @@ packages:
 # corepack shim was never installed - which needs administrator rights on
 # Windows and is not a reasonable prerequisite for `pnpm install`.
 allowBuilds:
+  # Vitest bundles its transform pipeline on esbuild.
+  esbuild: true
   pnpm: true

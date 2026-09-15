@@ -1,13 +1,11 @@
-import { Card } from "@copilot/ui";
+import { ApplicationsList } from "../../../features/applications/applications-list";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Applications — the dashboard's word for the backend's Integrations.
+ *
+ * A thin Server Component: the list needs state (page, filter, dialog) so the
+ * client boundary starts one level down, in the feature, rather than here.
  */
-const ApplicationsPage = () => (
-  <Card
-    title="Applications"
-    description="Will read GET /api/integrations."
-  />
-);
+const ApplicationsPage = () => <ApplicationsList />;
 
 export default ApplicationsPage;

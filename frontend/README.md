@@ -63,10 +63,37 @@ the current token, called before each request:
   `AIBusinessCopilot.init(config)`.
 - **dashboard** — `providers/token-provider.tsx` holds the slot. Left
   unconfigured it throws on the first request rather than sending anonymous
-  traffic.
+  traffic. For local work only, `NEXT_PUBLIC_DASHBOARD_DEV_TOKEN` fills it; it
+  is inert in a production build.
 - **demo-host** — `lib/test-session.ts` is a **development fixture** imitating a
   customer application that has already authenticated somebody. It is not part
   of the Copilot's authentication system and has nothing to promote.
+
+### Local development token
+
+The dashboard needs a JWT the *main application* would normally issue. To mint
+one locally:
+
+```bash
+pnpm mint-dev-token                       # defaults: dev-user-1 / dev-company-1 / Super Admin
+pnpm mint-dev-token --company acme --role Admin --hours 8
+```
+
+It signs with the backend's existing `MAIN_APP_JWT_SECRET` (read from your shell
+or `backend/.env`, never printed and never written anywhere), and sets only the
+three claims the backend reads — `userId`, `companyId`, `role` — plus `iat`/`exp`.
+**No issuer or audience is set**, because the main application has not defined
+them and the backend validates neither.
+
+Paste the result into `frontend/apps/dashboard/.env.local`:
+
+```
+NEXT_PUBLIC_DASHBOARD_DEV_TOKEN=<token>
+```
+
+`.env.local` is gitignored. This is a development fixture standing in for the
+customer's own authentication — it is not a Copilot login, and the script adds
+no endpoint, no UI and no runtime code path.
 
 ## Getting started
 
@@ -89,14 +116,16 @@ pnpm dev
 | `pnpm typecheck` | `tsc --noEmit` across all six projects |
 | `pnpm --filter @copilot/widget build` | `apps/widget/dist/widget.js` only |
 | `pnpm --filter @copilot/widget serve` | Widget dev harness on :3002 |
+| `pnpm test` | Vitest across the workspace |
+| `pnpm mint-dev-token` | Mint a local development JWT (see above) |
 
 ### Ports
 
 `Architecture_Design.excalidraw` puts the backend on **:5000**, the dashboard on
-**:3000** and demo-host on **:3001**. Note that `backend/.env.example` currently
-ships `PORT=3000`, which collides with the dashboard — set the backend's `PORT`
-to 5000 locally, or point `NEXT_PUBLIC_API_BASE_URL` at whichever port it
-actually uses. See each app's `.env.example`.
+**:3000** and demo-host on **:3001**. Milestone 42 aligned the backend's own
+`PORT` default with that, so the three no longer collide. Point
+`NEXT_PUBLIC_API_BASE_URL` elsewhere only if your backend listens elsewhere. See
+each app's `.env.example`.
 
 ### Widget in demo-host
 
@@ -106,12 +135,9 @@ runs automatically before `dev` and `build`; a missing bundle is a warning, not
 a failure, and the page says how to produce it. Under `pnpm dev` the copy
 happens once at startup, so rebuild and re-copy after changing widget code.
 
-## Not implemented in Milestone 41
+## Not implemented yet
 
-The workspace foundation only. Deliberately absent:
+Deliberately absent:
 
-- Feature API modules (`chatApi.sendMessage` and friends) and every feature hook
 - Chat itself — the widget mounts, isolates and renders a placeholder panel
-- Any data fetching: the nine dashboard pages are placeholders
-- CORS on the backend, without which no browser here can reach it
-- A frontend test framework — none is specified in either frozen document
+- Eight of the nine dashboard sections; **Applications is implemented** (Milestone 43)

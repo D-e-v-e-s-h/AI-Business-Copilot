@@ -71,3 +71,64 @@ export const toApiError = (status: number, body: unknown, requestId: string | nu
     requestId
   });
 };
+
+/**
+ * The request components the backend's validation middleware prefixes its field
+ * keys with. A Zod failure on the body's `applicationName` is reported as
+ * `fields["body.applicationName"]`, not `fields["applicationName"]`, because one
+ * request can fail validation in its body, its query and its params at once and
+ * the three namespaces would otherwise collide.
+ */
+const REQUEST_COMPONENTS = ["body", "query", "params"] as const;
+
+/**
+ * Turns a backend `VALIDATION_ERROR` envelope into a lookup a form can index by
+ * its own field names.
+ *
+ * Two things happen to each key. The component prefix is stripped, so
+ * `body.applicationName` becomes `applicationName`. And a nested path is
+ * recorded under both its full path *and* its first segment, so
+ * `body.credentials.bearerToken` reaches a form that renders one error for the
+ * whole credentials fieldset, while `body.allowedOrigins.2` reaches a single
+ * `allowedOrigins` textarea holding all of them. A form that later wants the
+ * precise field can still ask for `credentials.bearerToken`.
+ *
+ * First message wins per key, matching the backend's own reduce, so the most
+ * specific failure reported for a field is the one shown.
+ *
+ * Anything that is not a validation failure yields an empty object, so a caller
+ * can map unconditionally.
+ */
+export const toFieldErrors = (error: unknown): Record<string, string> => {
+  if (!(error instanceof ApiError) || error.fields === null) {
+    return {};
+  }
+
+  const result: Record<string, string> = {};
+
+  for (const [key, message] of Object.entries(error.fields)) {
+    const segments = key.split(".");
+    const [first, ...rest] = segments;
+
+    // A bare "body" key - which is how a malformed or oversized request body is
+    // reported - has no path beyond the component and is kept as-is.
+    const path =
+      first !== undefined && rest.length > 0 && (REQUEST_COMPONENTS as readonly string[]).includes(first)
+        ? rest
+        : segments;
+
+    const fullPath = path.join(".");
+
+    if (result[fullPath] === undefined) {
+      result[fullPath] = message;
+    }
+
+    const topLevel = path[0];
+
+    if (topLevel !== undefined && result[topLevel] === undefined) {
+      result[topLevel] = message;
+    }
+  }
+
+  return result;
+};
