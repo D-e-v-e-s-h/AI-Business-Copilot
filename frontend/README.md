@@ -127,6 +127,32 @@ pnpm dev
 `NEXT_PUBLIC_API_BASE_URL` elsewhere only if your backend listens elsewhere. See
 each app's `.env.example`.
 
+### Widget chat
+
+One turn is one request and one answer — `POST /api/chat/applications/:applicationId/messages`,
+the user's text echoed locally, the reply appended from the response. No
+streaming, no WebSocket, no polling.
+
+The transcript is **session-scoped**. The widget never calls the conversation or
+message read routes: `backend/src/config/cors.ts` grants a customer's
+`allowedOrigins` exactly one route shape — `/api/chat/applications/:applicationId/...`
+— so from a real customer page those GETs carry no CORS header and the browser
+blocks them. History therefore does not survive a reload, and "New chat" clears
+the transcript and the conversation id together. A read-backed transcript is a
+future milestone gated on a backend/CORS decision.
+
+`init` gained five presentation options, all optional and all defaulted —
+`title`, `greeting`, `launcherLabel`, `placeholder`, `defaultOpen` — alongside
+the existing `apiBaseUrl`, `theme.primaryColor`, `position` and `locale`. A call
+written against Milestone 41 keeps working unchanged.
+
+Message content renders as **plain text**, never HTML or Markdown: turning model
+output into markup inside a customer's own page is an injection surface the
+architecture names no renderer for. Failures are phrased for someone using the
+customer's product rather than an operator, and carry the correlation id. After a
+504 the message is not offered back for a retry — the backend persists the user's
+message before running the workflow, and the contract has no idempotency key.
+
 ### Widget in demo-host
 
 demo-host loads `/widget.js` through a plain script tag, exactly as a customer
@@ -139,7 +165,8 @@ happens once at startup, so rebuild and re-copy after changing widget code.
 
 Deliberately absent:
 
-- Widget chat — the widget mounts, isolates and renders a placeholder panel
+- Widget conversation history — the widget's transcript is session-scoped and
+  does not survive a page reload (see **Widget chat**)
 - Seven of the nine dashboard sections; **Applications** (Milestone 43) and
   **Chat** (Milestone 44) are implemented
 - Streaming / WebSockets — the architecture defines no event contract

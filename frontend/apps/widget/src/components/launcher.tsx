@@ -3,16 +3,18 @@ import { tokens } from "@copilot/ui";
 export interface LauncherProps {
   open: boolean;
   primaryColor: string;
+  label: string;
   onToggle: () => void;
 }
 
 /** The floating chat launcher. */
-export const Launcher = ({ open, primaryColor, onToggle }: LauncherProps) => (
+export const Launcher = ({ open, primaryColor, label, onToggle }: LauncherProps) => (
   <button
     type="button"
     onClick={onToggle}
     aria-expanded={open}
-    aria-label={open ? "Close AI Business Copilot" : "Open AI Business Copilot"}
+    aria-label={open ? `Close ${label}` : `Open ${label}`}
+    title={label}
     style={{
       width: "56px",
       height: "56px",
