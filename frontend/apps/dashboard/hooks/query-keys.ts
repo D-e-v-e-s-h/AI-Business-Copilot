@@ -1,4 +1,4 @@
-import type { ListApplicationsQuery, ListConversationsQuery } from "@copilot/types";
+import type { ListApplicationsQuery, ListConversationsQuery, ListReportsQuery } from "@copilot/types";
 
 /**
  * TanStack Query cache keys, defined in one place so an invalidation after a
@@ -23,6 +23,20 @@ export const queryKeys = {
     list: (query: ListConversationsQuery) => [...queryKeys.conversations.lists(), query] as const,
     details: () => [...queryKeys.conversations.all, "detail"] as const,
     detail: (conversationId: string) => [...queryKeys.conversations.details(), conversationId] as const
+  },
+  reports: {
+    all: ["reports"] as const,
+    lists: () => [...queryKeys.reports.all, "list"] as const,
+    list: (query: ListReportsQuery) => [...queryKeys.reports.lists(), query] as const
+  },
+  /**
+   * Keyed by `applicationId` rather than by `reportSettingId`, because that is
+   * what the read route takes and what a caller has before any settings exist -
+   * a `reportSettingId` only comes back once there is a document to have one.
+   */
+  reportSettings: {
+    all: ["report-settings"] as const,
+    detail: (applicationId: string) => [...queryKeys.reportSettings.all, applicationId] as const
   },
   messages: {
     all: ["messages"] as const,

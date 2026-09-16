@@ -14,4 +14,10 @@ list with rename/archive/soft-delete, a paginated transcript landed on its
 newest page, and a composer. One turn is one request and one answer — no
 streaming, no WebSocket and no polling.
 
-The other seven sections are not implemented yet.
+`reports/` is the third, built in Milestone 46: a filtered, paginated listing of
+the PDFs the scheduled pipeline has produced, an authenticated blob download,
+and the per-application report settings that schedule them. Report settings has
+no route of its own because the canvas's tree names nine sections and
+`report-settings/` is not one of them.
+
+The other six sections are not implemented yet.
