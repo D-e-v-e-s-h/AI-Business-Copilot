@@ -1,13 +1,12 @@
-import { Card } from "@copilot/ui";
+import { AnalyticsWorkspace } from "../../../features/analytics/analytics-workspace";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Analytics — the snapshots the scheduled report pipeline records, read-only.
+ *
+ * A thin Server Component: the section holds the selected application, its
+ * filters and the open snapshot, so the client boundary starts one level down,
+ * in the feature, rather than here.
  */
-const AnalyticsPage = () => (
-  <Card
-    title="Analytics"
-    description="Will read GET /api/analytics."
-  />
-);
+const AnalyticsPage = () => <AnalyticsWorkspace />;
 
 export default AnalyticsPage;

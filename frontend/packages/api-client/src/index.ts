@@ -7,6 +7,8 @@
  */
 
 export { createApiClient, DEFAULT_TIMEOUT_MS } from "./api-client";
+export { createAnalyticsApi } from "./feature/analytics";
+export type { AnalyticsApi } from "./feature/analytics";
 export { createChatApi, CHAT_SEND_TIMEOUT_MS } from "./feature/chat";
 export type { ChatApi } from "./feature/chat";
 export { createIntegrationsApi } from "./feature/integrations";

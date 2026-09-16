@@ -20,4 +20,12 @@ and the per-application report settings that schedule them. Report settings has
 no route of its own because the canvas's tree names nine sections and
 `report-settings/` is not one of them.
 
-The other six sections are not implemented yet.
+`analytics/` is the fourth, built in Milestone 47: the pre-calculated snapshots
+the scheduled report pipeline writes, read through the three read-only routes
+and never written. Two modes because the backend has two listings — a paginated
+company-wide one with no filters, and a per-application one that takes a date
+range and a cap and returns a bare array with no total to page by. Metrics render
+generically from whatever `metrics[]` contains, as stat rows and CSS-only
+comparison bars; no charting dependency is used anywhere in this dashboard.
+
+The other five sections are not implemented yet.

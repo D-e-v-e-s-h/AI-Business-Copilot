@@ -16,3 +16,8 @@ added in Milestone 46. `useReportSettings` is the one hook that resolves a
 backend 404 to a value rather than an error: for that route "this application
 has never been configured" is the starting state of every application, and the
 UI answers it with a create form.
+
+`use-analytics.ts` and `use-analytics-api.ts` were added in Milestone 47. All
+three of its hooks are reads and none has a mutation to invalidate it: analytics
+documents are written by the scheduled report pipeline, so a snapshot appears
+when a job runs rather than when the dashboard does anything.

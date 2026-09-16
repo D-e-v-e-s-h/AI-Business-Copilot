@@ -1,4 +1,10 @@
-import type { ListApplicationsQuery, ListConversationsQuery, ListReportsQuery } from "@copilot/types";
+import type {
+  ListAnalyticsForApplicationQuery,
+  ListAnalyticsQuery,
+  ListApplicationsQuery,
+  ListConversationsQuery,
+  ListReportsQuery
+} from "@copilot/types";
 
 /**
  * TanStack Query cache keys, defined in one place so an invalidation after a
@@ -23,6 +29,22 @@ export const queryKeys = {
     list: (query: ListConversationsQuery) => [...queryKeys.conversations.lists(), query] as const,
     details: () => [...queryKeys.conversations.all, "detail"] as const,
     detail: (conversationId: string) => [...queryKeys.conversations.details(), conversationId] as const
+  },
+  /**
+   * The two listings are separate key spaces because they are separate routes
+   * with different shapes — one paginated envelope, one bare array — and no
+   * filter in common. Sharing a prefix would let a refetch of one appear to
+   * serve the other.
+   */
+  analytics: {
+    all: ["analytics"] as const,
+    lists: () => [...queryKeys.analytics.all, "list"] as const,
+    list: (query: ListAnalyticsQuery) => [...queryKeys.analytics.lists(), query] as const,
+    applications: () => [...queryKeys.analytics.all, "application"] as const,
+    application: (applicationId: string, query: ListAnalyticsForApplicationQuery) =>
+      [...queryKeys.analytics.applications(), applicationId, query] as const,
+    details: () => [...queryKeys.analytics.all, "detail"] as const,
+    detail: (analyticsId: string) => [...queryKeys.analytics.details(), analyticsId] as const
   },
   reports: {
     all: ["reports"] as const,
