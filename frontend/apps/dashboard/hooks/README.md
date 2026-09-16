@@ -21,3 +21,11 @@ UI answers it with a create form.
 three of its hooks are reads and none has a mutation to invalidate it: analytics
 documents are written by the scheduled report pipeline, so a snapshot appears
 when a job runs rather than when the dashboard does anything.
+
+`use-roles.ts`, `use-access-control-api.ts` and `use-role-mutations.ts` were
+added in Milestone 48. `useRole` exists for a reason beyond the detail header:
+it is where a selection that no longer resolves surfaces its 404, which is how
+the workspace recovers. `use-role-mutations.ts` is the first to keep a `CONFLICT`
+out of the toast as well as a `VALIDATION_ERROR` — a reserved name, a duplicate
+name and a duplicate active mapping are all fixable in the field the person is
+looking at.

@@ -1,4 +1,5 @@
 import type {
+  ListAiRolesQuery,
   ListAnalyticsForApplicationQuery,
   ListAnalyticsQuery,
   ListApplicationsQuery,
@@ -29,6 +30,25 @@ export const queryKeys = {
     list: (query: ListConversationsQuery) => [...queryKeys.conversations.lists(), query] as const,
     details: () => [...queryKeys.conversations.all, "detail"] as const,
     detail: (conversationId: string) => [...queryKeys.conversations.details(), conversationId] as const
+  },
+  /**
+   * Roles and their permission sets are separate key spaces because they are
+   * separate resources with separate permissions: a reader may hold `role:view`
+   * without `permission:view`, in which case the role list loads and the matrix
+   * does not. Sharing a prefix would tie the two together.
+   */
+  roles: {
+    all: ["roles"] as const,
+    lists: () => [...queryKeys.roles.all, "list"] as const,
+    list: (query: ListAiRolesQuery) => [...queryKeys.roles.lists(), query] as const,
+    details: () => [...queryKeys.roles.all, "detail"] as const,
+    detail: (roleId: string) => [...queryKeys.roles.details(), roleId] as const
+  },
+  permissions: {
+    all: ["permissions"] as const,
+    /** The vocabulary itself — one list for the whole session. */
+    available: () => [...queryKeys.permissions.all, "available"] as const,
+    forRole: (roleId: string) => [...queryKeys.permissions.all, "role", roleId] as const
   },
   /**
    * The two listings are separate key spaces because they are separate routes

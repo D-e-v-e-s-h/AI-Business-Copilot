@@ -28,4 +28,14 @@ range and a cap and returns a bare array with no total to page by. Metrics rende
 generically from whatever `metrics[]` contains, as stat rows and CSS-only
 comparison bars; no charting dependency is used anywhere in this dashboard.
 
-The other five sections are not implemented yet.
+`access-control/` is the fifth, built in Milestone 48: the company's custom AI
+roles, their lifecycle and what each of them grants — the management half of the
+RBAC every other section's 403 depends on. **Custom roles only**: the six
+predefined roles are immutable backend constants with no document, excluded from
+`GET /roles` by the backend itself, and neither their names nor the permission
+vocabulary is copied into this frontend. The matrix is built from
+`GET /permissions` at runtime, grouped by the prefix before `:`, and saved as a
+complete set because the backend replaces rather than merges. There is no
+delete, because there is no delete route.
+
+The other four sections are not implemented yet.

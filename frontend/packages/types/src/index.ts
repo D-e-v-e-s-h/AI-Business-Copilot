@@ -7,6 +7,8 @@
  */
 
 export * from "./api";
+export * from "./access-control";
+export * from "./access-control-requests";
 export * from "./application";
 export * from "./application-requests";
 export * from "./chat";

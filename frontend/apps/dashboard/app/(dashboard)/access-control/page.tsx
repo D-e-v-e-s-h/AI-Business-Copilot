@@ -1,13 +1,12 @@
-import { Card } from "@copilot/ui";
+import { AccessControlWorkspace } from "../../../features/access-control/access-control-workspace";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Access Control — custom AI roles and their permissions.
+ *
+ * A thin Server Component: the section holds the selected role, the filters and
+ * the unsaved permission selection, so the client boundary starts one level
+ * down, in the feature, rather than here.
  */
-const AccessControlPage = () => (
-  <Card
-    title="Access Control"
-    description="Will read GET /api/access-control/roles and /permissions."
-  />
-);
+const AccessControlPage = () => <AccessControlWorkspace />;
 
 export default AccessControlPage;
