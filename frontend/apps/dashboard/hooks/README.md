@@ -37,3 +37,10 @@ elsewhere a `VALIDATION_ERROR` is suppressed because a form renders it against
 its field, but this section has no form, so suppressing one would lose it. It is
 also the only one that invalidates from `onError` - a 404 means the row is
 already gone, `onSuccess` never runs, and the listing still has to catch up.
+
+`use-activity-logs.ts` and `use-activity-logs-api.ts` were added in Milestone 50
+and are the first pair here with no mutation file at all: the backend exposes
+two reads and no write, because logs are recorded by business operations through
+the internal `ActivityLogger` port. Nothing invalidates `queryKeys.activityLogs`,
+and the namespace has no detail key - the listing already carries every field,
+including the metadata a row expands to show.

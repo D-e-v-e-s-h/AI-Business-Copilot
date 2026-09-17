@@ -51,4 +51,21 @@ that too. `redirectPath` becomes a link only through `toSafeRedirectPath`, which
 refuses protocol-relative, backslash, whitespace-bearing and non-relative
 values, and renders no link at all rather than a dead one.
 
-The other three sections are not implemented yet.
+`activity-logs/` is the seventh, built in Milestone 50: the permanent audit
+trail of what happened in the company, read through the two read-only routes and
+never written - logs are recorded by business operations through the internal
+`ActivityLogger` port, so this feature has no mutation file at all. The five
+filters are the frozen contract's own (`userId`, `action`, `resource`, `from`,
+`to`) and they combine; `action` and `resource` render from the backend's closed
+enums, so no control can offer a value its strict DTO would reject. They apply
+on submit rather than on change, which is the one departure from Milestones 47
+and 49: `userId` is free text - there is no users endpoint to build a picker
+from - and applying per keystroke would fire a request per character. An
+inverted date range is refused before it is sent and reported on the fields,
+which does not replace the backend's own 400 on `query.from`. `SYSTEM` is shown
+as a system actor rather than as a user id, and a row's `metadata` sits behind a
+per-row disclosure, rendered as plain text and never as markup.
+
+The remaining two sections - Dashboard overview and Settings - are not
+implemented, and are blocked on a canvas decision rather than on effort: neither
+has a backend endpoint and the canvas defines no contract for either.

@@ -1,4 +1,5 @@
 import type {
+  ListActivityLogsQuery,
   ListAiRolesQuery,
   ListAnalyticsForApplicationQuery,
   ListAnalyticsQuery,
@@ -96,6 +97,21 @@ export const queryKeys = {
     all: ["notifications"] as const,
     lists: () => [...queryKeys.notifications.all, "list"] as const,
     list: (query: ListNotificationsQuery) => [...queryKeys.notifications.lists(), query] as const
+  },
+  /**
+   * One namespace, and no detail key. `GET /api/activity-logs/:activityLogId`
+   * exists and the shared API client covers it, but nothing in this dashboard
+   * reads one log on its own: the listing already carries every field, down to
+   * the metadata the row expands to show.
+   *
+   * Nothing invalidates this namespace either - the section is read-only, and
+   * the only writer is the backend itself, recording activity as business
+   * operations succeed. It refreshes on refetch and on navigation.
+   */
+  activityLogs: {
+    all: ["activity-logs"] as const,
+    lists: () => [...queryKeys.activityLogs.all, "list"] as const,
+    list: (query: ListActivityLogsQuery) => [...queryKeys.activityLogs.lists(), query] as const
   },
   messages: {
     all: ["messages"] as const,

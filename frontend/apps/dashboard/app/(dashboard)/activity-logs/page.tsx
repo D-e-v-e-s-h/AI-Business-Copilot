@@ -1,13 +1,13 @@
-import { Card } from "@copilot/ui";
+import { ActivityLogsWorkspace } from "../../../features/activity-logs/activity-logs-workspace";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Activity Logs — the permanent audit trail of what happened in the caller's
+ * company.
+ *
+ * A thin Server Component: the section holds the filters, the page and the
+ * per-row disclosures, so the client boundary starts one level down, in the
+ * feature, rather than here.
  */
-const ActivityLogsPage = () => (
-  <Card
-    title="Activity Logs"
-    description="Will read GET /api/activity-logs."
-  />
-);
+const ActivityLogsPage = () => <ActivityLogsWorkspace />;
 
 export default ActivityLogsPage;

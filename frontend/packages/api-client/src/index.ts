@@ -9,6 +9,8 @@
 export { createApiClient, DEFAULT_TIMEOUT_MS } from "./api-client";
 export { createAccessControlApi } from "./feature/access-control";
 export type { AccessControlApi } from "./feature/access-control";
+export { createActivityLogsApi } from "./feature/activity-logs";
+export type { ActivityLogsApi } from "./feature/activity-logs";
 export { createAnalyticsApi } from "./feature/analytics";
 export type { AnalyticsApi } from "./feature/analytics";
 export { createChatApi, CHAT_SEND_TIMEOUT_MS } from "./feature/chat";
