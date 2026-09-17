@@ -82,3 +82,12 @@ local permission check.
 The remaining section - Settings - is not implemented, and is blocked on a canvas
 decision rather than on effort: it has no backend endpoint, no collection, no DTO
 and no `settings:*` permission, and the canvas defines no contract for it.
+
+Milestone 52 added the app's test runner, so these directories now hold
+`*.test.ts(x)` files beside the code they cover, as `packages/api-client` and
+`apps/widget` do. Five sections carry behaviour tests - notifications, activity
+logs, access control, analytics and overview - and the helpers each section
+exported pure are covered everywhere they exist. The shared harness lives in
+`apps/dashboard/test/`: it stubs `fetch` rather than the API client, so the real
+`@copilot/api-client` runs under every assertion. See the frontend README's
+**Tests** section.

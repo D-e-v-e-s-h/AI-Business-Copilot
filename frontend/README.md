@@ -116,7 +116,7 @@ pnpm dev
 | `pnpm typecheck` | `tsc --noEmit` across all six projects |
 | `pnpm --filter @copilot/widget build` | `apps/widget/dist/widget.js` only |
 | `pnpm --filter @copilot/widget serve` | Widget dev harness on :3002 |
-| `pnpm test` | Vitest across the workspace |
+| `pnpm test` | Vitest across the workspace (see **Tests**) |
 | `pnpm mint-dev-token` | Mint a local development JWT (see above) |
 
 ### Ports
@@ -161,12 +161,44 @@ runs automatically before `dev` and `build`; a missing bundle is a warning, not
 a failure, and the page says how to produce it. Under `pnpm dev` the copy
 happens once at startup, so rebuild and re-copy after changing widget code.
 
+## Tests
+
+| Project | Runner | Environment | Covers |
+|---|---|---|---|
+| `@copilot/api-client` | Vitest | node | Transport, envelope handling, every feature module's routes |
+| `@copilot/widget` | Vitest | node | Chat reducer, error copy, `init` config resolution |
+| `@copilot/dashboard` | Vitest | jsdom | Pure helpers, and feature behaviour through the real API client |
+
+`pnpm test` runs all three through Turborepo; `pnpm --filter @copilot/dashboard test`
+runs the dashboard's alone.
+
+The dashboard suite (Milestone 52) renders feature components against a stubbed
+`fetch` rather than a stubbed API client, so the real `@copilot/api-client` —
+its envelope unwrapping, its `expect: "envelope"` mode, its error normalisation
+— runs underneath every assertion. `test/api-stub.ts` builds the frozen Chapter 9
+envelopes; `test/harness.tsx` supplies the provider tree with an explicit test
+token, so no test reads `NEXT_PUBLIC_DASHBOARD_DEV_TOKEN` or reaches a backend.
+An unstubbed request throws by name instead of escaping to the network.
+
+`test/commit-probe.tsx` records the DOM at each commit, before paint. Several
+sections seed state during render rather than in an effect — a permission
+matrix, a page clamp — and only a per-commit assertion can tell that apart from
+the `useEffect` version they replaced, since both settle on the same final DOM.
+
+The api-client and widget suites deliberately stay on the `node` environment and
+have no jsdom: they test pure transport and a pure reducer.
+
 ## Not implemented yet
 
 Deliberately absent:
 
 - Widget conversation history — the widget's transcript is session-scoped and
   does not survive a page reload (see **Widget chat**)
-- Seven of the nine dashboard sections; **Applications** (Milestone 43) and
-  **Chat** (Milestone 44) are implemented
+- **Settings**, the last of the nine dashboard sections — the route exists as an
+  explicit placeholder and is blocked on an architecture decision rather than on
+  effort: there is no settings endpoint, collection, DTO or `settings:*`
+  permission for it to read or write. The other eight are implemented
+  (Milestones 43–51)
 - Streaming / WebSockets — the architecture defines no event contract
+- Browser end-to-end tests — the dashboard suite renders components against a
+  stubbed transport; nothing drives a real browser against a running backend
