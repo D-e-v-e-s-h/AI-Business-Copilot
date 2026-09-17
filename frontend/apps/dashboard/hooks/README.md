@@ -44,3 +44,12 @@ two reads and no write, because logs are recorded by business operations through
 the internal `ActivityLogger` port. Nothing invalidates `queryKeys.activityLogs`,
 and the namespace has no detail key - the listing already carries every field,
 including the metadata a row expands to show.
+
+`use-dashboard-overview.ts` was added in Milestone 51 and adds no query key and
+no API-client method of its own: it composes the hooks above with fixed queries -
+five `useApplications` counts at `limit=1`, one per status plus the unfiltered
+total - so the overview's requests land in the existing namespaces and stay
+correct without an invalidation of their own. Its `applicationId`-to-name
+resolver reuses the identical query Reports, Analytics and the chat selector run,
+so TanStack deduplicates it, and it is best-effort: a row falls back to the raw
+id rather than waiting on a permission the reader may not hold.

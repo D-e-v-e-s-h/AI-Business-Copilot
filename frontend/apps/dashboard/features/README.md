@@ -66,6 +66,19 @@ which does not replace the backend's own 400 on `query.from`. `SYSTEM` is shown
 as a system actor rather than as a user id, and a row's `metadata` sits behind a
 per-row disclosure, rendered as plain text and never as markup.
 
-The remaining two sections - Dashboard overview and Settings - are not
-implemented, and are blocked on a canvas decision rather than on effort: neither
-has a backend endpoint and the canvas defines no contract for either.
+`overview/` is the eighth, built in Milestone 51: the `/dashboard` landing page,
+and the only section with no route of its own behind it - there is no summary
+endpoint and none was added. Six tiles compose the listings the other sections
+already run, showing counts that are the backend's own `pagination.total` for
+the exact query sent (or notifications' `unreadCount`) and newest-five lists;
+nothing is summed, averaged or counted from rows. It defines no cache key space:
+each tile calls that section's existing hook, so the mutations those sections own
+already invalidate these figures. Five permissions are involved and no default
+role holds all of them, so tiles request independently and fail independently - a
+403 replaces one tile's body with the permission its routes require, a partial
+failure leaves the figures that arrived on screen, and nothing is hidden behind a
+local permission check.
+
+The remaining section - Settings - is not implemented, and is blocked on a canvas
+decision rather than on effort: it has no backend endpoint, no collection, no DTO
+and no `settings:*` permission, and the canvas defines no contract for it.

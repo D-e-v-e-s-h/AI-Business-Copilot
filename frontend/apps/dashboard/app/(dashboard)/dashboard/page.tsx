@@ -1,13 +1,12 @@
-import { Card } from "@copilot/ui";
+import { OverviewWorkspace } from "../../../features/overview/overview-workspace";
 
 /**
- * Milestone 41 placeholder. No data is fetched and no feature is implemented.
+ * Dashboard Overview.
+ *
+ * A thin Server Component, like every other section page: the tiles hold the
+ * queries, so the client boundary starts one level down in the feature rather
+ * than here.
  */
-const DashboardPage = () => (
-  <Card
-    title="Dashboard"
-    description="No backend summary endpoint is defined for this section yet."
-  />
-);
+const DashboardPage = () => <OverviewWorkspace />;
 
 export default DashboardPage;
