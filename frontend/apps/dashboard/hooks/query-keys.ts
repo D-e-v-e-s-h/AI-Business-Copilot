@@ -4,6 +4,7 @@ import type {
   ListAnalyticsQuery,
   ListApplicationsQuery,
   ListConversationsQuery,
+  ListNotificationsQuery,
   ListReportsQuery
 } from "@copilot/types";
 
@@ -79,6 +80,22 @@ export const queryKeys = {
   reportSettings: {
     all: ["report-settings"] as const,
     detail: (applicationId: string) => [...queryKeys.reportSettings.all, applicationId] as const
+  },
+  /**
+   * One namespace, not two. The listing and the `unreadCount` come from the
+   * same route, and all four notification writes move both — so there is
+   * nothing here to narrow the way a permission save narrows away from the role
+   * listing. Narrowing would leave a stale unread count on screen, which is the
+   * one number this section exists to show.
+   *
+   * There is no detail key: `GET /api/notifications/:notificationId` exists and
+   * the shared API client covers it, but nothing in this dashboard reads one
+   * notification on its own — the listing already carries every field.
+   */
+  notifications: {
+    all: ["notifications"] as const,
+    lists: () => [...queryKeys.notifications.all, "list"] as const,
+    list: (query: ListNotificationsQuery) => [...queryKeys.notifications.lists(), query] as const
   },
   messages: {
     all: ["messages"] as const,

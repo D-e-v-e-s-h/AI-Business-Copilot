@@ -29,3 +29,11 @@ the workspace recovers. `use-role-mutations.ts` is the first to keep a `CONFLICT
 out of the toast as well as a `VALIDATION_ERROR` — a reserved name, a duplicate
 name and a duplicate active mapping are all fixable in the field the person is
 looking at.
+
+`use-notifications.ts`, `use-notifications-api.ts` and
+`use-notification-mutations.ts` were added in Milestone 49.
+`use-notification-mutations.ts` is the one file here that toasts *every* failure:
+elsewhere a `VALIDATION_ERROR` is suppressed because a form renders it against
+its field, but this section has no form, so suppressing one would lose it. It is
+also the only one that invalidates from `onError` - a 404 means the row is
+already gone, `onSuccess` never runs, and the listing still has to catch up.

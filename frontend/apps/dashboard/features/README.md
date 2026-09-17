@@ -38,4 +38,17 @@ vocabulary is copied into this frontend. The matrix is built from
 complete set because the backend replaces rather than merges. There is no
 delete, because there is no delete route.
 
-The other four sections are not implemented yet.
+`notifications/` is the sixth, built in Milestone 49: the messages the Copilot
+addressed to the signed-in user, read and cleared but never created - the
+backend's trigger table is "Internal (Not Exposed)". All six existing routes are
+covered and none was added. `unreadCount` is shown **inside this page only** -
+no header bell, no sidebar badge, since the canvas's Dashboard Layout names
+neither - and it refreshes on refetch, navigation and mutation invalidation:
+there is no polling, timer, WebSocket or streaming anywhere in this dashboard.
+The two bulk routes act on the reader's whole collection rather than the
+filtered page, and both dialogs say so; delete-all is a hard delete and says
+that too. `redirectPath` becomes a link only through `toSafeRedirectPath`, which
+refuses protocol-relative, backslash, whitespace-bearing and non-relative
+values, and renders no link at all rather than a dead one.
+
+The other three sections are not implemented yet.

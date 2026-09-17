@@ -19,3 +19,4 @@ export * from "./report";
 export * from "./report-settings";
 export * from "./report-requests";
 export * from "./notification";
+export * from "./notification-requests";

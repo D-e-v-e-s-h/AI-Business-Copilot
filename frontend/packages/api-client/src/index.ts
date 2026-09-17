@@ -15,6 +15,8 @@ export { createChatApi, CHAT_SEND_TIMEOUT_MS } from "./feature/chat";
 export type { ChatApi } from "./feature/chat";
 export { createIntegrationsApi } from "./feature/integrations";
 export type { IntegrationsApi } from "./feature/integrations";
+export { createNotificationsApi } from "./feature/notifications";
+export type { NotificationsApi } from "./feature/notifications";
 export { createReportsApi } from "./feature/reports";
 export type { ReportsApi } from "./feature/reports";
 export { createReportSettingsApi } from "./feature/report-settings";
