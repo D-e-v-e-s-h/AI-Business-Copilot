@@ -1,0 +1,128 @@
+# Milestone 53 — CI Pipeline & Automated Repository Verification.
+#
+# The repository has no root workspace: `backend/` and `frontend/` are two
+# independent toolchains with two package managers and two lockfiles, and
+# `frontend/pnpm-workspace.yaml` states in its own comments that `backend/` is
+# deliberately not a workspace member. That is why this file runs two jobs
+# rather than one — they share no code, no lockfile and no node_modules, they
+# run in parallel, and a red build names which half broke.
+#
+# Nothing here reaches Firestore, Redis or OpenAI: every suite below was
+# verified to pass with no `.env` file and no credentials present, so this
+# workflow needs no secrets and no service containers.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A second push to the same branch makes the run in flight worthless, so cancel
+# it rather than paying for both. `github.ref` keeps each branch and each pull
+# request in its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# This workflow only reads the repository — it publishes nothing, comments on
+# nothing and deploys nothing. Least privilege for the automatic token.
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  # Next.js and Turborepo both phone home on first run otherwise, which adds
+  # noise to the logs and a network dependency neither job needs.
+  NEXT_TELEMETRY_DISABLED: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 22 rather than the 24 used on the maintainer's machine: 22 is the
+      # `engines` floor in backend/package.json and it is what backend/Dockerfile
+      # already ships to production (`node:22-slim`).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          # Relative to the repository root, not to `working-directory` above —
+          # `defaults.run` applies to `run` steps only, never to `uses` steps.
+          cache-dependency-path: backend/package-lock.json
+
+      # `npm ci` rather than `npm install`: the lockfile is the contract, the
+      # same rule backend/Dockerfile follows. This also builds `canvas`, whose
+      # native binary the chart-renderer tests genuinely load — it cannot be
+      # installed with `--ignore-scripts`.
+      - run: npm ci
+
+      # `check` is `tsc --noEmit` and `build` is the emitting `tsc -p`, so the
+      # two overlap. Both are kept: `check` fails in seconds and names a type
+      # error as a type error, while `build` additionally proves the declaration
+      # and `rootDir`/`outDir` emit that produces `dist/` still works.
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Must come BEFORE setup-node: `cache: pnpm` below resolves the store by
+      # running `pnpm store path`, which needs pnpm already on PATH.
+      #
+      # `version` is given without `package_json_file`. The action reads
+      # `package.json` at the repository root, which does not exist here, and
+      # swallows that ENOENT silently — so the input is what it installs.
+      # Pointing it at `frontend/package.json` instead would risk the action's
+      # "Multiple versions of pnpm specified" error, since that manifest spells
+      # the same version as `pnpm@12.4.1`.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # Always `pnpm run <task>`, never a bare `turbo run <task>`. pnpm is a
+      # local devDependency here, and it is `pnpm run` that puts
+      # `node_modules/.bin` on PATH; invoked directly, Turborepo fails with
+      # "Unable to find package manager binary: cannot find binary path".
+      #
+      # The Turborepo `test` task declares `dependsOn: ["^build"]`, so the
+      # widget is built before the suites that import it, and `build` covers the
+      # dashboard, the widget and the demo-host.
+      #
+      # No `.turbo` cache is restored between runs by deliberate decision: the
+      # local cache directory measures over 2 GB, so moving it would cost more
+      # than the roughly ninety seconds it could save and would crowd out the
+      # pnpm store under the repository cache limit. The pnpm store cache above
+      # is the win; Turborepo still caches within a single run, which is where
+      # the shared `^build` between these three tasks is deduplicated.
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - run: pnpm run build
