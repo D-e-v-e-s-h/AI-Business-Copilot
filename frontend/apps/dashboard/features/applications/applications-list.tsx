@@ -144,7 +144,12 @@ export const ApplicationsList = () => {
             />
           </div>
 
-          <ApplicationsPagination pagination={data.pagination} isFetching={isFetching} onPageChange={setPage} />
+          <ApplicationsPagination
+            page={page}
+            pagination={data.pagination}
+            isFetching={isFetching}
+            onPageChange={setPage}
+          />
         </Card>
       )}
 

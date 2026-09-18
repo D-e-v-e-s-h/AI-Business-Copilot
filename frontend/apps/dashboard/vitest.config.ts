@@ -41,6 +41,22 @@ export default defineConfig({
     // Explicit imports rather than injected globals, matching the other two
     // suites in this workspace.
     globals: false,
-    restoreMocks: true
+    restoreMocks: true,
+    /**
+     * Four times Vitest's 5-second default, raised in Milestone 54.
+     *
+     * These tests are slow for a reason that is not going away: each one mounts
+     * a real component tree in jsdom and drives it with `user-event`, which
+     * dispatches a full keyboard and pointer sequence per interaction against
+     * real timers. Under M52's 13 files the slowest already ran to 3.9s, and
+     * adding M54's seven pushed several past 5s - not because they wait on
+     * anything, but because twenty files now compete for the same cores. Every
+     * one of them passes comfortably when its file is run alone.
+     *
+     * A timeout that trips on machine load rather than on a hang tests the
+     * runner, not the dashboard, and it would trip hardest on a two-core CI
+     * runner. This is the headroom to let a genuinely stuck test still fail.
+     */
+    testTimeout: 20_000
   }
 });

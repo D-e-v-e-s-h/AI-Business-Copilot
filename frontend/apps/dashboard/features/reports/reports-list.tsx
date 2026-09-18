@@ -195,7 +195,7 @@ export const ReportsList = () => {
             />
           </div>
 
-          <ReportsPagination pagination={data.pagination} isFetching={isFetching} onPageChange={setPage} />
+          <ReportsPagination page={page} pagination={data.pagination} isFetching={isFetching} onPageChange={setPage} />
         </Card>
       )}
     </div>

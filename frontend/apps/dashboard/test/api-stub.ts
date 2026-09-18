@@ -27,6 +27,12 @@ export interface StubbedCall {
 export interface StubResponse {
   status: number;
   body: unknown;
+  /**
+   * Set only by `binary`. When present, `body` is sent through as-is under this
+   * content type instead of being JSON-encoded — the one endpoint in the whole
+   * API that answers with bytes rather than an envelope.
+   */
+  contentType?: string;
 }
 
 /**
@@ -90,6 +96,19 @@ export const fails = (
 
 /** The 403 body the backend actually sends: the bare word, with no detail. */
 export const forbidden = (): StubResponse => fails(403, "FORBIDDEN", "Forbidden");
+
+/**
+ * The stored PDF, as bytes rather than an envelope.
+ *
+ * `GET /api/reports/:reportId` is the only route in the API that answers with a
+ * body the client reads through `expect: "blob"`. Its *error* responses are
+ * ordinary envelopes, so `fails` still covers a failed download.
+ */
+export const binary = (content: string, contentType = "application/pdf"): StubResponse => ({
+  status: 200,
+  body: content,
+  contentType
+});
 
 export interface ApiStub {
   /** Install as `globalThis.fetch`. */
@@ -155,7 +174,11 @@ export const createApiStub = (): ApiStub => {
       throw new Error(message);
     }
 
-    const { status, body } = await (typeof responder === "function" ? responder(call) : responder);
+    const { status, body, contentType } = await (typeof responder === "function" ? responder(call) : responder);
+
+    if (contentType !== undefined) {
+      return new Response(body as BodyInit, { status, headers: { "Content-Type": contentType } });
+    }
 
     return new Response(JSON.stringify(body), {
       status,

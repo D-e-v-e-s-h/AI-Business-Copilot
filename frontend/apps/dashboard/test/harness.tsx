@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 import type { TokenProvider } from "@copilot/api-client";
 
+import { ToastRegion } from "../components/toast-region";
 import { ToastProvider } from "../providers/toast-provider";
 import { TokenProviderProvider } from "../providers/token-provider";
 import type { ApiStub } from "./api-stub";
@@ -25,6 +26,13 @@ import type { ApiStub } from "./api-stub";
  * in the app and only slows a test down; nothing in this suite asserts retry
  * behaviour, and the errors it does assert on - 403, 404, 409 - are never
  * retried in production either.
+ *
+ * **`ToastRegion` is mounted**, as `app/(dashboard)/layout.tsx` mounts it.
+ * `ToastProvider` only holds the queue; without the region nothing renders it,
+ * and the mutation hooks' entire failure vocabulary - the backend's message and
+ * the request id it logged the failure under - would be unobservable. It is the
+ * one piece of the app shell this tree includes, because it is the only one a
+ * feature component talks to.
  */
 
 export const TEST_TOKEN = "test-jwt-token";
@@ -66,7 +74,10 @@ export const renderWithProviders = (
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <TokenProviderProvider tokenProvider={testTokenProvider}>
       <QueryClientProvider client={queryClient}>
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider>
+          {children}
+          <ToastRegion />
+        </ToastProvider>
       </QueryClientProvider>
     </TokenProviderProvider>
   );

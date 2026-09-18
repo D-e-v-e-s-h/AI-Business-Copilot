@@ -4,6 +4,8 @@ import { Button, tokens } from "@copilot/ui";
 import type { ApiPagination } from "@copilot/types";
 
 export interface ApplicationsPaginationProps {
+  /** The page being requested — the state that drives the query. */
+  page: number;
   pagination: ApiPagination;
   isFetching: boolean;
   onPageChange: (page: number) => void;
@@ -13,9 +15,26 @@ export interface ApplicationsPaginationProps {
  * Renders from the `pagination` block the backend sends, which is why the list
  * call uses the client's `envelope` mode — unwrapping to `data` would leave
  * nothing to page with.
+ *
+ * The displayed page comes from the caller's state rather than from
+ * `pagination.page`, matching `NotificationsPagination`. The listing query keeps
+ * the previous page on screen through `placeholderData` while the next one
+ * loads, so `pagination` during that fetch is still the response for the page
+ * the reader has already left — and reading the number out of it meant the pager
+ * said "Page 1 of 3" after Next had been pressed. The requested page is the
+ * honest answer to "where am I", and it is the value driving the query.
+ *
+ * `totalPages` and `total` still come from `pagination`: they describe the
+ * collection rather than the reader's position, and the previous response is the
+ * best available answer for both until the next one lands.
  */
-export const ApplicationsPagination = ({ pagination, isFetching, onPageChange }: ApplicationsPaginationProps) => {
-  const { page, totalPages, total } = pagination;
+export const ApplicationsPagination = ({
+  page,
+  pagination,
+  isFetching,
+  onPageChange
+}: ApplicationsPaginationProps) => {
+  const { totalPages, total } = pagination;
 
   if (total === 0) {
     return null;
