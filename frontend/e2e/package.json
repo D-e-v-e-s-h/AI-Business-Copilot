@@ -1,0 +1,19 @@
+{
+  "name": "@copilot/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end tests: the real widget bundle on a real customer page, and the dashboard in a real browser. Test-only — nothing here ships.",
+  "scripts": {
+    "e2e": "pnpm --filter @copilot/demo-host run copy:widget && playwright test",
+    "e2e:ui": "playwright test --ui",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@copilot/types": "workspace:*",
+    "@copilot/widget": "workspace:*",
+    "@playwright/test": "^1.57.0",
+    "@types/node": "^22.15.3",
+    "typescript": "^5.9.3"
+  }
+}

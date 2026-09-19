@@ -4,6 +4,12 @@
 packages:
   - "apps/*"
   - "packages/*"
+  # Browser end-to-end tests (Milestone 59). Listed by name rather than swept up
+  # by one of the globs above, deliberately: `apps/*` and `packages/*` map to the
+  # three applications and three packages the canvas's FRONTEND ARCHITECTURE
+  # board names, and a test harness is neither. It ships nothing, nothing
+  # depends on it, and it is excluded from `build` and `test`.
+  - "e2e"
 
 # pnpm is a local devDependency so that Turborepo can find a package-manager
 # binary through node_modules/.bin. Without it, `turbo run <task>` fails with

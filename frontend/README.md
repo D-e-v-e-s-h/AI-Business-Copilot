@@ -19,6 +19,7 @@ frontend/
 │   ├── api-client/    Shared HTTP client (base URL, tokenProvider, errors)
 │   ├── types/         Shared API-facing DTO types
 │   └── ui/            Button, Input, Card, Dialog, Table, Badge
+├── e2e/               Playwright browser tests + stub API (test-only, ships nothing)
 ├── package.json
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -113,10 +114,11 @@ pnpm dev
 |---|---|
 | `pnpm dev` | All three apps (dashboard :3000, demo-host :3001, widget `vite build --watch`) |
 | `pnpm build` | Builds packages, the widget bundle, then both Next apps |
-| `pnpm typecheck` | `tsc --noEmit` across all six projects |
+| `pnpm typecheck` | `tsc --noEmit` across all seven projects (including `e2e`) |
 | `pnpm --filter @copilot/widget build` | `apps/widget/dist/widget.js` only |
 | `pnpm --filter @copilot/widget serve` | Widget dev harness on :3002 |
 | `pnpm test` | Vitest across the workspace (see **Tests**) |
+| `pnpm e2e` | Playwright browser tests (see **Browser end-to-end tests**) |
 | `pnpm mint-dev-token` | Mint a local development JWT (see above) |
 
 ### Ports
@@ -213,6 +215,82 @@ whose `act` is a no-op that warns rather than flushing.
 scripts are — and drives everything through `init()`, the widget's whole public
 surface.
 
+## Browser end-to-end tests
+
+`e2e/` (Milestone 59) drives the real widget bundle and the dashboard in a real
+Chromium. It is a workspace member listed by name in `pnpm-workspace.yaml`,
+deliberately outside `apps/*` and `packages/*`: it ships nothing, nothing
+depends on it, and it has no `build` or `test` script, so `pnpm test` is
+unchanged.
+
+```bash
+cd frontend
+pnpm install
+pnpm --filter @copilot/e2e exec playwright install chromium   # once per machine
+pnpm e2e
+```
+
+`pnpm e2e` is `turbo run e2e`, which is uncached and depends on `^build`, so the
+widget bundle is rebuilt first. The e2e script then copies it into demo-host and
+`globalSetup` compares `apps/widget/dist/widget.js` with
+`apps/demo-host/public/widget.js` byte for byte. If they differ, the run
+aborts. A stale bundle cannot be tested by accident.
+
+Three servers run, none of them the real backend, on ports that stay clear of
+the dev stack:
+
+| Server | Port | Started by |
+|---|---|---|
+| Stub API (`e2e/stub/`) | 5099 | Playwright `globalSetup`, in-process |
+| dashboard (`next dev`) | 3100 | Playwright `webServer` |
+| demo-host (`next dev`) | 3101 | Playwright `webServer` |
+
+The stub is test-only. It answers the frozen Chapter 9 envelopes (typed from
+`@copilot/types`) on just the routes the specs reach. It mirrors the
+`backend/src/config/cors.ts` policy, so the browser enforces CORS for real.
+It verifies no JWT and keeps no state. **An unmatched route fails loudly:** the
+stub records it, and every test asserts afterwards that no unmatched request
+was made. The real backend is not used because booting it needs Firestore,
+Redis and an OpenAI key, and a chat answer is model output.
+
+The widget's shadow root stays `mode: "closed"`. Tests reach it through an
+`addInitScript` that intercepts `attachShadow` in the page before the bundle
+loads, plus a `copilot=` selector engine over the captured roots. None of this
+exists in production code.
+
+| Area | Spec | Proves in a real browser |
+|---|---|---|
+| Widget | `widget-load` | The real `widget.js` through a real script tag, one host element, re-`init` replaces, `destroy()` cleans up |
+| Widget | `widget-shadow-dom` | Closed root unreachable from page script, no widget nodes or stylesheets leak into the document |
+| Widget | `widget-css-isolation` | Hostile host-page CSS does not reach inside the root: computed styles, launcher still visible and clickable |
+| Widget | `widget-launcher` | Open/close from both controls, `aria-expanded`, accessible names, panel kept inside the viewport |
+| Widget | `widget-chat` | One turn is exactly one `POST` and one answer, nothing arrives afterwards, `conversationId` is carried from the second turn, the reply renders as plain text |
+| Widget | `widget-auth` | `Bearer` token and a bounded `X-Request-Id` on every request; `tokenProvider` called per request, not at mount; the token is never persisted; a rejecting provider sends nothing |
+| Widget | `widget-errors` | The async error path (M56/M57): 500, 429 and unparseable bodies get a safe sentence, never the backend's own words; a hostile echoed correlation id is replaced; one report, no retry; page and widget keep working |
+| Widget | `widget-cors` | A registered origin completes a turn; an unregistered one is blocked by the browser, described safely, and the page keeps working |
+| Dashboard | `dashboard-navigation` | Sidebar reaches every section; browser Back restores the previous one |
+| Dashboard | `dashboard-listing` | Applications rendered from a real envelope through the real API client; the status filter goes to the server as a query parameter; the pager requests the next page |
+| Dashboard | `dashboard-dialog-keyboard` | `Dialog` (M56) with real focus: initial focus, Tab/Shift+Tab wrap, Escape, focus restored |
+| Dashboard | `dashboard-not-found` | An unmatched URL returns a real 404 and renders `not-found.tsx` |
+
+CI runs this as its own blocking `e2e` job, in parallel with `backend` and
+`frontend`. It uses Chromium only, `workers: 1`, one retry on CI with a trace on
+the first retry, and uploads the report and traces on failure. It needs no
+secrets and no service containers.
+
+**Known limitations**
+
+- **M58 render-crash containment is not proven in a browser.** Making the widget
+  or a dashboard section throw during render would need a second, instrumented
+  build. The error boundaries are covered by the Vitest suites only.
+- **The dashboard runs under `next dev`, not a production build.** The dev-token
+  gate in `apps/dashboard/lib/dev-token.ts` is inert when
+  `NODE_ENV=production`, and it is kept that way on purpose.
+- **The backend is a stub.** The specs prove browser behaviour against the frozen
+  contracts, not the real backend's answers. If the stub drifts from the backend,
+  the suite gives false confidence, so keep its routes minimal and typed.
+- Chromium only. There is no cross-browser matrix and no visual regression.
+
 ## Not implemented yet
 
 Deliberately absent:
@@ -225,5 +303,5 @@ Deliberately absent:
   permission for it to read or write. The other eight are implemented
   (Milestones 43–51)
 - Streaming / WebSockets — the architecture defines no event contract
-- Browser end-to-end tests — the dashboard suite renders components against a
-  stubbed transport; nothing drives a real browser against a running backend
+- Browser tests against the **real** backend — `pnpm e2e` drives a real browser
+  against a stub API (see **Browser end-to-end tests**)

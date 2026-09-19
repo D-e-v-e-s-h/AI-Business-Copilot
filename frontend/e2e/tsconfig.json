@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    /*
+     * The fixtures run selector-engine and init-script source inside the
+     * browser, so this project needs the DOM lib above. It never renders JSX -
+     * everything it drives is already built.
+     */
+    "noEmit": true
+  },
+  "include": ["playwright.config.ts", "stub/**/*.ts", "fixtures/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["node_modules"]
+}

@@ -8,3 +8,9 @@ out/
 .env.*
 !.env.example
 *.tsbuildinfo
+
+# Playwright (Milestone 59) — run output, not source.
+test-results/
+playwright-report/
+blob-report/
+.playwright/

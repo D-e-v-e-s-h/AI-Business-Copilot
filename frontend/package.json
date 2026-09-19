@@ -13,6 +13,7 @@
     "typecheck": "turbo run typecheck",
     "clean": "turbo run clean",
     "test": "turbo run test",
+    "e2e": "turbo run e2e",
     "mint-dev-token": "node scripts/mint-dev-token.mjs"
   },
   "devDependencies": {

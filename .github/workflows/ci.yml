@@ -3,13 +3,21 @@
 # The repository has no root workspace: `backend/` and `frontend/` are two
 # independent toolchains with two package managers and two lockfiles, and
 # `frontend/pnpm-workspace.yaml` states in its own comments that `backend/` is
-# deliberately not a workspace member. That is why this file runs two jobs
-# rather than one — they share no code, no lockfile and no node_modules, they
-# run in parallel, and a red build names which half broke.
+# deliberately not a workspace member. That is why `backend` and `frontend` are
+# separate jobs rather than one — they share no code, no lockfile and no
+# node_modules, they run in parallel, and a red build names which half broke.
+#
+# Milestone 59 added a third, `e2e`: browser end-to-end tests. It is separate for
+# the same reason the other two are — it has its own toolchain (a browser, two
+# dev servers, a stub API) and its own failure mode, and a red E2E run must name
+# itself rather than hide inside the frontend job. It is **blocking**, with no
+# continue-on-error.
 #
 # Nothing here reaches Firestore, Redis or OpenAI: every suite below was
 # verified to pass with no `.env` file and no credentials present, so this
-# workflow needs no secrets and no service containers.
+# workflow needs no secrets and no service containers. The E2E job keeps that
+# property — its API is a test-only stub answering the frozen response envelopes,
+# not the real backend.
 
 name: CI
 
@@ -126,3 +134,63 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run test
       - run: pnpm run build
+
+  e2e:
+    name: Browser E2E
+    runs-on: ubuntu-latest
+    # Longer than the other two: this job installs a browser, starts two Next
+    # dev servers and drives fifty tests through them on one worker.
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same ordering rule as the frontend job: pnpm must be on PATH before
+      # `setup-node` resolves the store with `pnpm store path`.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # Chromium only — a cross-browser matrix is out of scope. `--with-deps`
+      # installs the system libraries the runner does not ship, which is the
+      # difference between a browser that launches and one that dies on a
+      # missing shared object.
+      #
+      # Deliberately NOT cached: the download is roughly 150 MB and a cache of it
+      # would compete with the pnpm store under the repository cache limit, for a
+      # saving this job does not need.
+      - run: pnpm --filter @copilot/e2e exec playwright install --with-deps chromium
+
+      # `pnpm run e2e` → `turbo run e2e`, whose `dependsOn: ["^build"]` builds
+      # `@copilot/widget` first; the task then copies that bundle into
+      # demo-host's `public/` and Playwright's `globalSetup` refuses to start
+      # unless the two are byte-identical. Playwright starts the dashboard and
+      # demo-host dev servers itself and the stub API runs in-process.
+      #
+      # No secrets, no service containers and no external service: the stub
+      # answers the frozen Chapter 9 envelopes on the routes these specs reach,
+      # and nothing here touches Firestore, Redis or OpenAI.
+      - run: pnpm run e2e
+
+      # Traces, screenshots and videos for a red run. `if: failure()` rather than
+      # `always()`: a green run produces nothing worth keeping.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            frontend/e2e/playwright-report/
+            frontend/e2e/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
