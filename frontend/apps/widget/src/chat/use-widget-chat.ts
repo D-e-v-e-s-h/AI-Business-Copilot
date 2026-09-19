@@ -2,6 +2,7 @@ import { useCallback, useReducer, useRef } from "react";
 import type { ChatApi } from "@copilot/api-client";
 import type { SendMessageRequest } from "@copilot/types";
 
+import { reportToHost, type WidgetErrorReporter } from "./report-to-host";
 import {
   initialWidgetChatState,
   widgetChatReducer,
@@ -22,36 +23,12 @@ import {
  * pure; this hook only performs the call and converts its outcome into actions.
  */
 
-/** The host's optional diagnostics hook, as `ResolvedWidgetConfig` carries it. */
-export type WidgetErrorReporter = (error: unknown) => void;
-
 /**
- * Hands the **original** error to the host's `onError`, if it supplied one.
- *
- * This is the boundary the architecture's error-handling note describes: the
- * raw error is still intact here, and the safe sentence the user reads is
- * produced separately, further down, by `describeError`. Passing the described
- * message instead would defeat the point — the host would get the sanitised
- * string and lose the cause it needs to debug with.
- *
- * A callback that throws is swallowed. It belongs to the customer's page, it
- * runs while something has already failed, and a broken logger must not turn a
- * handled chat failure into an unhandled rejection in somebody else's
- * application — nor replace the message the user was about to read. Nothing is
- * written to the console: the widget runs inside a page it does not own, and
- * `onError` exists precisely so that the host decides where diagnostics go.
+ * Re-exported so the type keeps its original import path. `reportToHost` and
+ * this alias moved to `report-to-host.ts` in Milestone 58, when the React root's
+ * error callbacks became a second caller; the behaviour is unchanged.
  */
-const reportToHost = (onError: WidgetErrorReporter | null | undefined, error: unknown): void => {
-  if (typeof onError !== "function") {
-    return;
-  }
-
-  try {
-    onError(error);
-  } catch {
-    /* the host's diagnostics failing is not the user's problem */
-  }
-};
+export type { WidgetErrorReporter };
 
 /** Distinct enough to key React rows within one session; not a server id. */
 const createTurnId = (): string => {

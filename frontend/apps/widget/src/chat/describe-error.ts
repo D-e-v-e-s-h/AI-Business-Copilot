@@ -45,6 +45,21 @@ const CANCELLED = "The message was cancelled.";
 const UNREADABLE = "The assistant's reply could not be read. Please try again.";
 
 /**
+ * The one sentence a *render* failure may show (Milestone 58).
+ *
+ * It lives here with the rest of the user-facing vocabulary rather than inside
+ * the error boundary, because Milestone 56's rule is that every sentence the
+ * widget shows an end user is written in this file — and a render crash is the
+ * failure with the least excuse for improvising, since the only alternative text
+ * available is a JavaScript internal.
+ *
+ * It says the assistant rather than the widget, and it does not offer a retry:
+ * there is nothing for the user to retry. Closing and reopening the panel gives
+ * them a clean boundary, and the close control stays available beside this.
+ */
+export const WIDGET_RENDER_FAILURE = "The assistant could not be displayed. Please close it and try again.";
+
+/**
  * The fallback for an `ApiError` whose code this file does not recognise.
  *
  * Two things arrive here, and neither may be described from its own message. A
