@@ -7,7 +7,11 @@ import { FirestoreActivityLogRepository } from "../src/infrastructure/firestore/
 import { FirestoreIntegrationRepository } from "../src/infrastructure/firestore/repository/integration.repository.js";
 import { FirestoreReportSettingsRepository } from "../src/infrastructure/firestore/repository/report-settings.repository.js";
 import { RedisToolCacheRepository } from "../src/infrastructure/redis/tool-cache.repository.js";
-import type { ActivityLog } from "../src/modules/activity-logs/domain/entities/activity-log.entity.js";
+import type {
+  ActivityAction,
+  ActivityLog,
+  ActivityResource
+} from "../src/modules/activity-logs/domain/entities/activity-log.entity.js";
 import type { ActivityLogRepository } from "../src/modules/activity-logs/domain/repository/activity-log.repository.js";
 import { GetActivityLogUseCase } from "../src/modules/activity-logs/usecase/get-activity-log.usecase.js";
 import { ListActivityLogsUseCase } from "../src/modules/activity-logs/usecase/list-activity-logs.usecase.js";
@@ -93,6 +97,31 @@ const createIntegrationInput = (overrides: Record<string, unknown> = {}) => ({
   ...overrides
 });
 
+/**
+ * The log for one action and resource, rather than whichever log sorted first.
+ *
+ * **Why this exists rather than `const [log] = logs`.** `logsFor` returns newest
+ * first, but `createdAt` is an ISO string with *millisecond* precision while
+ * `activityLogId` is a random UUIDv4 — and `activityLogId` is the document id,
+ * which Firestore appends as the implicit final sort key. Two logs written
+ * inside the same millisecond are therefore separated by a coin toss, so reading
+ * index 0 asserts on whichever one won it.
+ *
+ * That is not hypothetical here: the create-then-update flow below writes both
+ * logs with no I/O between them, and measured over 500 iterations the two share
+ * a millisecond 416 times and put CREATE first 198 times. A cold single run
+ * usually separates them, which is why the suite has been passing — the race was
+ * latent and machine-speed dependent, exactly the shape that turns into an
+ * intermittent red CI job.
+ *
+ * **Test-only.** The production ordering is unchanged and deliberately so: the
+ * `__name__` tie-break is what stops pagination showing or skipping a document
+ * twice, and the eight Milestone 23 composite indexes serve `createdAt`. A test
+ * wanting one specific log should name it, which is what this does.
+ */
+const logOf = (logs: ActivityLog[], action: ActivityAction, resource: ActivityResource): ActivityLog | undefined =>
+  logs.find((entry) => entry.action === action && entry.resource === resource);
+
 /* ------------------------------------------------- trigger: integration created */
 
 test("Integration Created writes an activity log readable through the real read APIs", async () => {
@@ -101,10 +130,11 @@ test("Integration Created writes an activity log readable through the real read 
 
   const integration = await useCase.execute(createIntegrationInput());
 
-  const [log] = await harness.logsFor("company-1");
+  const logs = await harness.logsFor("company-1");
+  assert.equal(logs.length, 1, "the create flow emits exactly one activity log");
+
+  const log = logOf(logs, "CREATE", "INTEGRATION");
   assert.ok(log, "the create flow must emit an activity log");
-  assert.equal(log.action, "CREATE");
-  assert.equal(log.resource, "INTEGRATION");
   assert.equal(log.resourceId, integration.integrationId);
   assert.equal(log.userId, "usr_001");
   assert.equal(log.companyId, "company-1");
@@ -146,11 +176,16 @@ test("Integration Updated records the changed field names but never their values
     credentials: { bearerToken: "rotated-secret-token" }
   });
 
-  const [log] = await harness.logsFor("company-1");
-  assert.equal(log?.action, "UPDATE");
-  assert.equal(log?.resource, "INTEGRATION");
-  assert.equal(log?.userId, "usr_002");
-  assert.deepEqual(log?.metadata.updatedFields, ["applicationName", "authenticationType", "credentials"]);
+  // Two logs: the create above and the update. They are written with no I/O
+  // between them, so they routinely share a millisecond and the newest-first
+  // order between them is arbitrary — the update is addressed by name.
+  const logs = await harness.logsFor("company-1");
+  assert.equal(logs.length, 2);
+
+  const log = logOf(logs, "UPDATE", "INTEGRATION");
+  assert.ok(log, "the update flow must emit an activity log");
+  assert.equal(log.userId, "usr_002");
+  assert.deepEqual(log.metadata.updatedFields, ["applicationName", "authenticationType", "credentials"]);
 
   // A credential rotation is auditable; the credential itself is not recorded.
   const serialized = JSON.stringify(harness.firestore.documents("activity_logs"));
@@ -175,8 +210,8 @@ test("Integration Activated and Deactivated each record their own action and the
   );
 
   const logs = await harness.logsFor("company-1");
-  const deactivate = logs.find((entry) => entry.action === "DEACTIVATE");
-  const activate = logs.find((entry) => entry.action === "ACTIVATE");
+  const deactivate = logOf(logs, "DEACTIVATE", "INTEGRATION");
+  const activate = logOf(logs, "ACTIVATE", "INTEGRATION");
 
   assert.ok(activate && deactivate);
   assert.equal(activate.metadata.previousStatus, "PENDING");
@@ -207,12 +242,17 @@ test("Tools Generated records the tool count against the real Swagger pipeline",
 
     assert.equal(result.tools.length, 2);
 
-    const [log] = await harness.logsFor("company-1");
-    assert.equal(log?.action, "GENERATE");
-    assert.equal(log?.resource, "TOOL");
-    assert.equal(log?.resourceId, created.integrationId);
-    assert.equal(log?.metadata.toolCount, 2);
-    assert.equal(log?.metadata.status, "ACTIVE");
+    // The create above logged too, and although a Swagger fetch separates the
+    // two writes here, nothing in the flow guarantees they land in different
+    // milliseconds.
+    const logs = await harness.logsFor("company-1");
+    assert.equal(logs.length, 2);
+
+    const log = logOf(logs, "GENERATE", "TOOL");
+    assert.ok(log, "generating tools must emit an activity log");
+    assert.equal(log.resourceId, created.integrationId);
+    assert.equal(log.metadata.toolCount, 2);
+    assert.equal(log.metadata.status, "ACTIVE");
 
     // The tools themselves describe the customer's API surface and must not be
     // copied into the audit document.
@@ -237,13 +277,15 @@ test("Report Settings Updated records the changed fields and the resulting isEna
     reportTime: "18:30"
   });
 
-  const [log] = await harness.logsFor("company-1");
-  assert.equal(log?.action, "UPDATE");
-  assert.equal(log?.resource, "REPORT_SETTINGS");
-  assert.equal(log?.resourceId, "rs-1");
-  assert.equal(log?.metadata.isEnabled, false);
-  assert.equal(log?.metadata.applicationId, "app-1");
-  assert.deepEqual(log?.metadata.updatedFields, ["isEnabled", "reportTime"]);
+  const logs = await harness.logsFor("company-1");
+  assert.equal(logs.length, 1);
+
+  const log = logOf(logs, "UPDATE", "REPORT_SETTINGS");
+  assert.ok(log, "updating report settings must emit an activity log");
+  assert.equal(log.resourceId, "rs-1");
+  assert.equal(log.metadata.isEnabled, false);
+  assert.equal(log.metadata.applicationId, "app-1");
+  assert.deepEqual(log.metadata.updatedFields, ["isEnabled", "reportTime"]);
 });
 
 /* ---------------------------------------------------- trigger: report generated */
@@ -256,24 +298,26 @@ test("Report Generated is attributed to SYSTEM and records which sections were p
     const result = await stack.generateReport.execute({ companyId: "company-1", applicationId: "app-1", date: "2026-08-08" });
     assert.equal(result.status, "GENERATED");
 
-    const [log] = await harness.logsFor("company-1");
-    assert.equal(log?.action, "GENERATE");
-    assert.equal(log?.resource, "REPORT");
+    const logs = await harness.logsFor("company-1");
+    assert.equal(logs.length, 1);
+
+    const log = logOf(logs, "GENERATE", "REPORT");
+    assert.ok(log, "generating a report must emit an activity log");
     // Scheduler-driven: there is no user, so attribution is the reserved value
     // rather than an invented or blank userId.
-    assert.equal(log?.userId, "SYSTEM");
+    assert.equal(log.userId, "SYSTEM");
     // Milestone 27: the entry declares `resource: "REPORT"`, so its resourceId
     // is the report's own id — deterministic, and directly resolvable through
     // GET /api/reports/:reportId. Before Collection 10 existed there was no
     // report to point at and the analytics snapshot stood in for one; that id
     // is still recorded, in metadata, so nothing that used to be captured is
     // lost. The action and resource vocabularies are unchanged.
-    assert.equal(log?.resourceId, result.status === "GENERATED" ? result.report.reportId : "");
-    assert.equal(log?.resourceId, "report:rs-1:2026-08-08");
-    assert.equal(log?.metadata.analyticsId, result.status === "GENERATED" ? result.analytics.analyticsId : "");
-    assert.equal(log?.metadata.reportDate, "2026-08-08");
-    assert.equal(log?.metadata.applicationId, "app-1");
-    assert.deepEqual(log?.metadata.availableSections, [
+    assert.equal(log.resourceId, result.status === "GENERATED" ? result.report.reportId : "");
+    assert.equal(log.resourceId, "report:rs-1:2026-08-08");
+    assert.equal(log.metadata.analyticsId, result.status === "GENERATED" ? result.analytics.analyticsId : "");
+    assert.equal(log.metadata.reportDate, "2026-08-08");
+    assert.equal(log.metadata.applicationId, "app-1");
+    assert.deepEqual(log.metadata.availableSections, [
       "salesTrend",
       "categoryWiseSales",
       "topProducts",

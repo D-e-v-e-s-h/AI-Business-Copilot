@@ -197,6 +197,155 @@ describe("error normalisation", () => {
   });
 });
 
+/**
+ * Milestone 57 — the echoed `X-Request-Id` is a value this client did not
+ * produce and does not control.
+ *
+ * The backend validates the header on the way *in* (`[A-Za-z0-9_-]{1,128}`,
+ * `logger.middleware.ts`) precisely because it is caller-controlled. The
+ * response is caller-controlled too, from this side: a proxy, a WAF or a CDN
+ * error page answers with its own headers, and whatever `ApiError.requestId`
+ * ends up holding is rendered to a person — the widget prints it as
+ * "Reference:" inside the customer's own page.
+ *
+ * Every assertion below pins the *fallback identity* rather than merely "not the
+ * hostile string": the id that survives has to be **this request's** own id, the
+ * one in `X-Request-Id` on the way out, because a fresh UUID would satisfy a
+ * weaker assertion while correlating nothing.
+ *
+ * What these tests cannot reach: a newline, a carriage return or a NUL in the
+ * header value. `Headers` rejects all three at construction, so no `Response` can
+ * carry them and no client can ever observe them. The backend guards them anyway
+ * because it reads from the wire; here the reachable hostile shapes are spaces,
+ * tabs, quotes, braces, commas, markup, non-ASCII and unbounded length.
+ */
+describe("response request id", () => {
+  /** The id this request actually sent, which is the only correct fallback. */
+  const sentRequestId = (calls: Recorded[]): string | undefined => calls[0]?.headers["x-request-id"];
+
+  const errorEnvelope = (requestId: string, headerName = "X-Request-Id"): Response =>
+    new Response(JSON.stringify({ success: false, message: "Nope", error: { code: "CONFLICT" } }), {
+      status: 409,
+      headers: { "Content-Type": "application/json", [headerName]: requestId }
+    });
+
+  const requestIdFrom = async (responseRequestId: string): Promise<{ sent?: string; carried: unknown }> => {
+    const calls: Recorded[] = [];
+    const client = clientWith(calls, () => errorEnvelope(responseRequestId));
+
+    const error = await client.request("/api/integrations").catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+
+    return { sent: sentRequestId(calls), carried: (error as ApiError).requestId };
+  };
+
+  it("preserves a valid echoed id verbatim", async () => {
+    const { sent, carried } = await requestIdFrom("Backend_Chosen-Id123");
+
+    expect(carried).toBe("Backend_Chosen-Id123");
+    // Not the outbound id: the backend replaced it, and its own is the one in
+    // its logs.
+    expect(carried).not.toBe(sent);
+  });
+
+  it("accepts an id of exactly 128 characters and rejects one of 129", async () => {
+    const atLimit = "a".repeat(128);
+    const overLimit = "a".repeat(129);
+
+    const accepted = await requestIdFrom(atLimit);
+    expect(accepted.carried).toBe(atLimit);
+
+    const rejected = await requestIdFrom(overLimit);
+    expect(rejected.carried).toBe(rejected.sent);
+    expect(rejected.carried).not.toBe(overLimit);
+  });
+
+  it("falls back to this request's own id when the echoed one is unbounded", async () => {
+    // A single response header writing an unbounded string into a customer's
+    // page is the whole reason this boundary exists.
+    const { sent, carried } = await requestIdFrom("X".repeat(4096));
+
+    expect(carried).toBe(sent);
+    expect(carried).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  });
+
+  it.each([
+    ["a space", "req 123"],
+    ["a tab", "req	123"],
+    ["a double quote", 'req"123'],
+    ["a JSON fragment", '{"level":"error","msg":"forged"}'],
+    ["a comma-joined pair", "first-id,second-id"],
+    ["markup", "<script>alert(1)</script>"],
+    ["non-ASCII text", "référence"]
+  ])("falls back when the echoed id carries %s", async (_label, hostile) => {
+    const { sent, carried } = await requestIdFrom(hostile);
+
+    expect(carried).toBe(sent);
+    expect(carried).not.toContain(hostile);
+  });
+
+  it("falls back when the response carries no id at all", async () => {
+    const calls: Recorded[] = [];
+    // A proxy's HTML page: no envelope and no correlation header either.
+    const client = clientWith(calls, () => new Response("<html>502 Bad Gateway</html>", { status: 502 }));
+
+    const error = await client.request("/api/integrations").catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "HTTP_502", status: 502, requestId: sentRequestId(calls) });
+  });
+
+  /**
+   * The boundary sits above the `expect: "raw"` return, so it covers the success
+   * path too — not only the branch that parses an error envelope.
+   */
+  it("bounds the id on a 2xx that is not the standard success envelope", async () => {
+    const calls: Recorded[] = [];
+    const client = clientWith(calls, () =>
+      new Response(JSON.stringify({ integrationId: "int-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "X-Request-Id": "not a valid id" }
+      })
+    );
+
+    const error = await client.request("/api/integrations/int-1").catch((caught: unknown) => caught);
+
+    // Read after the request, not inside the matcher: `calls` is empty until the
+    // stub has actually been called.
+    expect(error).toMatchObject({
+      code: CLIENT_ERROR_CODES.MALFORMED_RESPONSE,
+      requestId: sentRequestId(calls)
+    });
+  });
+
+  it("bounds the id on a 2xx whose body does not parse as JSON", async () => {
+    const calls: Recorded[] = [];
+    const client = clientWith(calls, () =>
+      new Response("not json at all", {
+        status: 200,
+        headers: { "Content-Type": "application/json", "X-Request-Id": "{}" }
+      })
+    );
+
+    const error = await client.request("/api/integrations/int-1").catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: CLIENT_ERROR_CODES.MALFORMED_RESPONSE,
+      requestId: sentRequestId(calls)
+    });
+  });
+
+  /** Header names are case-insensitive on the wire; the guard must not depend on casing. */
+  it("validates a lowercased echoed header the same way", async () => {
+    const calls: Recorded[] = [];
+    const client = clientWith(calls, () => errorEnvelope("not a valid id", "x-request-id"));
+
+    const error = await client.request("/api/integrations").catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ requestId: sentRequestId(calls) });
+  });
+});
+
 describe("token provider", () => {
   it("refuses rather than sending anonymous traffic when unconfigured", async () => {
     const client = createApiClient({

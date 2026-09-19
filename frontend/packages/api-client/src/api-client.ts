@@ -2,7 +2,7 @@ import type { ApiSuccessResponse } from "@copilot/types";
 import { REQUEST_ID_HEADER } from "@copilot/types";
 
 import { ApiError, CLIENT_ERROR_CODES, toApiError } from "./errors";
-import { createRequestId } from "./request-id";
+import { createRequestId, isValidRequestId } from "./request-id";
 import { resolveToken, unconfiguredTokenProvider, type TokenProvider } from "./token-provider";
 
 /**
@@ -173,8 +173,26 @@ export const createApiClient = (config: ApiClientConfig): ApiClient => {
       clearTimeout(timeoutHandle);
     }
 
-    // The backend echoes the id it actually used, which is the one in its logs.
-    const responseRequestId = response.headers.get(REQUEST_ID_HEADER) ?? requestId;
+    /**
+     * The backend echoes the id it actually used, which is the one in its logs
+     * — but the response is not necessarily the backend's. A proxy, a WAF or a
+     * CDN error page can answer with an `X-Request-Id` of its own, and that
+     * value is rendered to a person: `ApiError.requestId` reaches the widget's
+     * "Reference:" line inside the customer's own page.
+     *
+     * So it is bounded here on the way in exactly as the backend's
+     * `resolveRequestId` bounds it on the way out — same character class, same
+     * length, and **replaced rather than sanitised or truncated**, because a
+     * mangled id correlates nothing while the id this client generated at least
+     * correlates this client's own view of the request.
+     *
+     * This sits above the `expect: "raw"` return, so every `ApiError` built
+     * below carries a bounded id: the error envelope, the unparseable body and
+     * the 2xx outside the success envelope alike.
+     */
+    const echoedRequestId = response.headers.get(REQUEST_ID_HEADER);
+    const responseRequestId =
+      echoedRequestId !== null && isValidRequestId(echoedRequestId) ? echoedRequestId : requestId;
 
     if (options.expect === "raw") {
       return response;

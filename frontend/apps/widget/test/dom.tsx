@@ -253,6 +253,8 @@ export const pressEnter = (field: HTMLElement, { shift = false }: { shift?: bool
 export interface SendCall {
   pathname: string;
   authorization: string | null;
+  /** The correlation id this request sent, which is the only correct fallback when a response echoes a bad one. */
+  requestId: string | null;
   body: { message?: string; conversationId?: string };
 }
 
@@ -275,11 +277,26 @@ export const answers = (message: string, overrides: Partial<SendMessageResult> =
     { status: 200, headers: { "Content-Type": "application/json" } }
   );
 
-/** An error envelope, in the shape the client's `toApiError` parses. */
-export const refuses = (status: number, code: string, message: string): Response =>
+/**
+ * An error envelope, in the shape the client's `toApiError` parses.
+ *
+ * `requestId` is optional and unset by default, which is what every suite
+ * written before Milestone 57 passes. Given one, it is echoed as the response's
+ * `X-Request-Id` — the header a proxy, a WAF or a CDN error page controls, and
+ * the value that reaches the widget's "Reference:" line.
+ *
+ * Note what a `Response` cannot be made to carry: `Headers` rejects a newline, a
+ * carriage return and a NUL at construction, so those shapes are unreachable
+ * from a test no matter what it asks for. Spaces, tabs, quotes, braces, commas,
+ * markup, non-ASCII and unbounded length all pass through.
+ */
+export const refuses = (status: number, code: string, message: string, requestId?: string): Response =>
   new Response(JSON.stringify({ success: false, message, error: { code } }), {
     status,
-    headers: { "Content-Type": "application/json" }
+    headers: {
+      "Content-Type": "application/json",
+      ...(requestId === undefined ? {} : { "X-Request-Id": requestId })
+    }
   });
 
 /**
@@ -315,6 +332,7 @@ export const stubChat = (responder: SendResponder): ChatStub => {
     const call: SendCall = {
       pathname: url.pathname,
       authorization: headers.get("Authorization"),
+      requestId: headers.get("X-Request-Id"),
       body: typeof init?.body === "string" ? JSON.parse(init.body) : {}
     };
 

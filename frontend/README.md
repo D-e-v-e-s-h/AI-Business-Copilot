@@ -165,12 +165,23 @@ happens once at startup, so rebuild and re-copy after changing widget code.
 
 | Project | Runner | Environment | Covers |
 |---|---|---|---|
-| `@copilot/api-client` | Vitest | node | Transport, envelope handling, every feature module's routes |
-| `@copilot/widget` | Vitest | node | Chat reducer, error copy, `init` config resolution |
+| `@copilot/api-client` | Vitest | node | Transport, envelope handling, request-id bounds, every feature module's routes |
+| `@copilot/ui` | Vitest | jsdom | The six shared components: semantics, accessible names, `Dialog` keyboard behaviour |
+| `@copilot/widget` | Vitest | node, with jsdom per file | Chat reducer, error copy, `init` config resolution; plus `init()`, the Shadow DOM, the launcher, the panel and a chat turn |
 | `@copilot/dashboard` | Vitest | jsdom | Pure helpers, and feature behaviour through the real API client |
 
-`pnpm test` runs all three through Turborepo; `pnpm --filter @copilot/dashboard test`
+`pnpm test` runs all four through Turborepo; `pnpm --filter @copilot/dashboard test`
 runs the dashboard's alone.
+
+**Run a project's own Vitest binary, never one from the workspace root.** Each
+project declares its own `vitest`, and the three that need a DOM pin
+`jsdom@30`; the root declares no `vitest` at all (Milestone 57), so `pnpm test`
+and `pnpm --filter` resolve the right pair and there is no root binary left to
+reach for by mistake. There was: it resolved `jsdom@25` as Vitest's optional
+peer, and below jsdom 26 there is no `AbortSignal.any` — which the shared API
+client calls on **every** request. Under that binary every networked test failed
+as `CLIENT_NETWORK_ERROR` and the run read as a product regression that was not
+there, which cost a false bug report in Milestone 56.
 
 The dashboard suite (Milestone 52) renders feature components against a stubbed
 `fetch` rather than a stubbed API client, so the real `@copilot/api-client` —
@@ -185,8 +196,22 @@ sections seed state during render rather than in an effect — a permission
 matrix, a page clamp — and only a per-commit assertion can tell that apart from
 the `useEffect` version they replaced, since both settle on the same final DOM.
 
-The api-client and widget suites deliberately stay on the `node` environment and
-have no jsdom: they test pure transport and a pure reducer.
+`@copilot/api-client` stays wholly on the `node` environment: it tests transport
+and pure functions, and has no DOM to build.
+
+`@copilot/widget` defaults to `node` and opts into jsdom **per file**, with a
+`@vitest-environment jsdom` docblock and an import of `test/dom.tsx`, which
+carries the harness those files need. The three suites written before Milestone
+55 — the reducer, the error copy and `init` config resolution — are pure and pay
+nothing for the DOM suites beside them. The widget also keeps a `vitest.config.ts`
+separate from its `vite.config.ts`: the build defines `process.env.NODE_ENV` as
+`"production"`, and under a test run that hands Vitest the production React,
+whose `act` is a no-op that warns rather than flushing.
+
+`test/dom.tsx` intercepts `attachShadow` to reach a widget whose root is attached
+`mode: "closed"` — a test is as much outside that root as a customer's own
+scripts are — and drives everything through `init()`, the widget's whole public
+surface.
 
 ## Not implemented yet
 

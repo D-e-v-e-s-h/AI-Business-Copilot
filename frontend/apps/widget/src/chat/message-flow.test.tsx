@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MAX_MESSAGE_LENGTH } from "@copilot/types";
 
 import { aConfig, answers, initWidget, refuses, stubChat, stubNoNetwork, typeInto, widget } from "../../test/dom";
+import type { ChatStub } from "../../test/dom";
 
 /**
  * The chat turn.
@@ -330,5 +331,106 @@ describe("failure is reported without losing the turn", () => {
 
     expect(await widget().findByText("Better.")).toBeInTheDocument();
     expect(widget().queryByRole("alert")).toBeNull();
+  });
+});
+
+/**
+ * Milestone 57 — the correlation id the reader is shown.
+ *
+ * `ChatPanel` prints `ApiError.requestId` as "Reference:" so a customer's support
+ * desk can quote it back. The id comes from the response's `X-Request-Id`, and
+ * **the response is not necessarily the backend's**: a proxy, a WAF or a CDN
+ * error page answers with its own headers, and the widget renders inside a page
+ * it does not own. Milestone 56 closed this class for the error *sentence*; the
+ * reference line beside it was the piece still passing a stranger's text
+ * through, which `@copilot/api-client` now bounds.
+ *
+ * Driven through the mounted widget and the real client rather than through
+ * `describeError`, which is handed an `ApiError` a test constructs and so cannot
+ * say anything about what the client put in it.
+ */
+describe("the reference shown to the reader is bounded", () => {
+  const referenceLine = (): string => {
+    const alert = widget().getByRole("alert");
+    const reference = within(alert).queryByText(/^Reference:/);
+
+    return reference?.textContent ?? "";
+  };
+
+  const failWith = async (requestId: string): Promise<ChatStub> => {
+    const stub = stubChat(() => refuses(500, "INTERNAL_SERVER_ERROR", "Internal server error", requestId));
+
+    openWidget();
+    type("Where is my order?");
+    await userEvent.click(sendButton());
+
+    await widget().findByRole("alert");
+
+    return stub;
+  };
+
+  it("shows a valid echoed id, which is the one in the backend's own logs", async () => {
+    await failWith("Backend_Chosen-Id123");
+
+    expect(referenceLine()).toBe("Reference: Backend_Chosen-Id123");
+  });
+
+  it("never prints an unbounded id a proxy put on the response", async () => {
+    const hostile = "X".repeat(4096);
+    const stub = await failWith(hostile);
+
+    const alert = widget().getByRole("alert");
+
+    // Not merely "shorter than 4096": the string must be absent from the whole
+    // widget subtree, and what is shown must be this request's own id.
+    expect(alert.textContent).not.toContain(hostile);
+    expect(referenceLine()).toBe(`Reference: ${stub.calls[0].requestId}`);
+  });
+
+  it.each([
+    ["a JSON fragment", '{"level":"error","msg":"contact 1-800-NOT-SUPPORT"}'],
+    ["markup", "<script>alert(1)</script>"],
+    ["a sentence with spaces", "call this number instead: 555 0100"],
+    ["a comma-joined pair", "first-id,second-id"],
+    ["a tab", "ref	123"],
+    ["non-ASCII text", "référence"]
+  ])("never prints %s from a response header", async (_label, hostile) => {
+    const stub = await failWith(hostile);
+
+    expect(widget().getByRole("alert").textContent).not.toContain(hostile);
+    expect(referenceLine()).toBe(`Reference: ${stub.calls[0].requestId}`);
+  });
+
+  /**
+   * The sentence and the reference are produced separately — `describeError`
+   * writes the message, the client bounds the id — so both halves are asserted
+   * at once. Either alone is satisfiable by an implementation that leaks the
+   * other.
+   */
+  it("keeps the Milestone 56 sentence while bounding the reference", async () => {
+    const stub = await failWith('{"error":"SQLSTATE[08006] could not connect"}');
+
+    const alert = widget().getByRole("alert");
+
+    expect(alert).toHaveTextContent(/having trouble right now/i);
+    expect(alert.textContent).not.toContain("SQLSTATE");
+    expect(referenceLine()).toBe(`Reference: ${stub.calls[0].requestId}`);
+  });
+
+  /**
+   * A response that carries no correlation header at all — a proxy's HTML error
+   * page — still leaves the reader something to quote, because the client falls
+   * back to the id it generated for the request.
+   */
+  it("still shows this request's own id when the response carries none", async () => {
+    const stub = stubChat(() => refuses(502, "HTTP_502", "Bad gateway"));
+
+    openWidget();
+    type("Anyone there?");
+    await userEvent.click(sendButton());
+    await widget().findByRole("alert");
+
+    expect(referenceLine()).toBe(`Reference: ${stub.calls[0].requestId}`);
+    expect(stub.calls[0].requestId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
   });
 });

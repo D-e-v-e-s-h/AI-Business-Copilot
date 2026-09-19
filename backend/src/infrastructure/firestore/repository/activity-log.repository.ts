@@ -140,6 +140,19 @@ export class FirestoreActivityLogRepository implements ActivityLogRepository {
     // direction of the last explicit `orderBy`. Pagination therefore cannot
     // show or skip the same document twice when timestamps collide, exactly as
     // before, without the query naming the field.
+    //
+    // **"Deterministic" means stable, not meaningful, and the distinction
+    // matters to callers** (Milestone 57). `createdAt` is an ISO string with
+    // millisecond precision and `activityLogId` is a random UUIDv4, so two logs
+    // written inside the same millisecond — which two steps of one business
+    // flow routinely are — come back in an order decided by that random id.
+    // One listing will not contradict itself and a pager will not skip a row,
+    // but the order *between* same-millisecond entries is arbitrary and carries
+    // no information: it is not write order and it is not causality. A caller
+    // wanting one particular entry must select it by `action`/`resource` rather
+    // than by position, which is what `activity-log-triggers.integration.test.ts`
+    // does. Changing this would mean a different id scheme or an explicit
+    // sequence, and both are architecture decisions rather than repository ones.
     return { items, total };
   }
 
