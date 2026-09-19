@@ -70,6 +70,14 @@ export const resolveWidgetConfig = (config: WidgetConfig): ResolvedWidgetConfig 
     throw new Error("AIBusinessCopilot.init defaultOpen must be a boolean.");
   }
 
+  // Checked at `init` for the same reason `tokenProvider` is: a diagnostics hook
+  // that turns out not to be callable is only discovered when something has
+  // already gone wrong, which is the worst moment to find out the reporting
+  // channel was never wired up.
+  if (config.onError !== undefined && typeof config.onError !== "function") {
+    throw new Error("AIBusinessCopilot.init onError must be a function.");
+  }
+
   return {
     applicationId: config.applicationId,
     tokenProvider: config.tokenProvider as TokenProvider,
@@ -81,6 +89,7 @@ export const resolveWidgetConfig = (config: WidgetConfig): ResolvedWidgetConfig 
     greeting: optionalText(config.greeting, "greeting", DEFAULT_GREETING),
     launcherLabel: optionalText(config.launcherLabel, "launcherLabel", DEFAULT_LAUNCHER_LABEL),
     placeholder: optionalText(config.placeholder, "placeholder", DEFAULT_PLACEHOLDER),
-    defaultOpen: config.defaultOpen ?? false
+    defaultOpen: config.defaultOpen ?? false,
+    onError: config.onError ?? null
   };
 };

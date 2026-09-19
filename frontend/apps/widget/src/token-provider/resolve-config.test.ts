@@ -31,7 +31,10 @@ describe("resolveWidgetConfig", () => {
       greeting: DEFAULT_GREETING,
       launcherLabel: DEFAULT_LAUNCHER_LABEL,
       placeholder: DEFAULT_PLACEHOLDER,
-      defaultOpen: false
+      defaultOpen: false,
+      // Milestone 56's diagnostics hook is opt-in, so a config written before it
+      // existed resolves to "no host logging" rather than to `undefined`.
+      onError: null
     });
   });
 
@@ -98,6 +101,20 @@ describe("resolveWidgetConfig", () => {
     const config = { ...minimal(), defaultOpen: "yes" } as unknown as WidgetConfig;
 
     expect(() => resolveWidgetConfig(config)).toThrow(/defaultOpen/);
+  });
+
+  it("rejects a non-function onError", () => {
+    const config = { ...minimal(), onError: "log it please" } as unknown as WidgetConfig;
+
+    expect(() => resolveWidgetConfig(config)).toThrow(/onError must be a function/);
+  });
+
+  it("carries the host's onError through untouched", () => {
+    const onError = (): void => {
+      /* never called here: resolving a config reports nothing */
+    };
+
+    expect(resolveWidgetConfig({ ...minimal(), onError }).onError).toBe(onError);
   });
 
   it("neither calls nor inspects the tokenProvider", () => {

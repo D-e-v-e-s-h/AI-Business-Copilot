@@ -41,6 +41,22 @@ export interface WidgetConfig {
 
   /** Mount with the panel already open, for a page whose whole purpose is the assistant. */
   defaultOpen?: boolean;
+
+  /**
+   * Developer-facing diagnostics, for the host application's own logging or
+   * monitoring (Architecture_Design.excalidraw, Milestone 56).
+   *
+   * It receives the **original** error — the host's own `tokenProvider`
+   * rejection, the `ApiError` the shared client built, whatever it was — with
+   * its raw message and cause intact. The end user never sees any of that; what
+   * the panel renders is the safe sentence `describeError` maps to, and this
+   * callback does not change it.
+   *
+   * The widget has no logging channel of its own by design: it runs inside
+   * somebody else's page, and writing to that page's console is not this
+   * component's call to make. This is the channel, and it is opt-in.
+   */
+  onError?: (error: unknown) => void;
 }
 
 /** `WidgetConfig` after defaults are applied, as the runtime actually uses it. */
@@ -56,6 +72,8 @@ export interface ResolvedWidgetConfig {
   launcherLabel: string;
   placeholder: string;
   defaultOpen: boolean;
+  /** `null` when the host supplied no callback, so the runtime tests one thing rather than two. */
+  onError: ((error: unknown) => void) | null;
 }
 
 /** Returned by `init`, so a host can tear the widget back down. */

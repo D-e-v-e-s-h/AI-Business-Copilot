@@ -130,38 +130,40 @@ describe("a host that cannot supply a token", () => {
   });
 
   /**
-   * **Recorded, not endorsed.** `describeError` passes a non-`ApiError`'s own
-   * `message` straight through, so whatever the host's `tokenProvider` rejected
-   * with is what the customer's end user reads — including an internal one like
-   * the database error below.
+   * **Milestone 55 pinned the leak here; Milestone 56 closed it.**
    *
-   * That is deliberate in the shipped code: the branch is commented as "the host
-   * application's failure", and a host that rejects with "Your session expired,
-   * please sign in again" produces a better message this way than any generic
-   * string could. The risk is the other half of the same choice — a host that
-   * rejects with a stack-shaped internal error shows it to a shopper.
+   * `describeError` used to pass a non-`ApiError`'s own `message` straight
+   * through, on the argument that a host rejecting with "Your session expired,
+   * please sign in again" writes a better sentence than any generic one. The
+   * other half of that choice decided it: the widget cannot tell that message
+   * apart from the database error below, and the reader is somebody on the
+   * customer's checkout page.
    *
-   * Changing it would be a behaviour change, which Milestone 55 excludes, so
-   * this test pins what the widget does today and the tension is reported rather
-   * than resolved here.
+   * The host's wording now goes to `onError` — where a developer can read it —
+   * and the user reads a fixed sentence. Both halves are asserted together,
+   * because either one alone would be satisfiable by a worse implementation.
    */
-  it("passes the host's own rejection message through to the end user", async () => {
-    const tokenProvider = vi
-      .fn<() => Promise<string>>()
-      .mockRejectedValue(new Error("SQLSTATE[08006] could not connect to session store"));
+  it("keeps the host's rejection message away from the end user", async () => {
+    const rejection = new Error("SQLSTATE[08006] could not connect to session store");
+    const tokenProvider = vi.fn<() => Promise<string>>().mockRejectedValue(rejection);
+    const onError = vi.fn();
 
     stubNoNetwork();
-    openWidget(aConfig({ tokenProvider }));
+    openWidget(aConfig({ tokenProvider, onError }));
 
     await send("Anything");
 
     const alert = await widget().findByRole("alert");
 
-    expect(alert).toHaveTextContent("SQLSTATE[08006] could not connect to session store");
+    expect(alert).not.toHaveTextContent(/SQLSTATE/);
+    expect(alert).toHaveTextContent("Something went wrong. Please try again.");
+
+    // The host still gets the whole thing, unaltered.
+    expect(onError).toHaveBeenCalledWith(rejection);
   });
 
-  /** A rejection with no message falls back to the widget's own generic sentence. */
-  it("falls back to a generic sentence when the host rejects with nothing to say", async () => {
+  /** The same sentence whether the host rejected with nothing or with too much. */
+  it("says the same safe thing when the host rejects with nothing to say", async () => {
     const tokenProvider = vi.fn<() => Promise<string>>().mockRejectedValue(new Error(""));
 
     stubNoNetwork();

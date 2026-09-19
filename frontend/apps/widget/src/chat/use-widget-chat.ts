@@ -22,6 +22,37 @@ import {
  * pure; this hook only performs the call and converts its outcome into actions.
  */
 
+/** The host's optional diagnostics hook, as `ResolvedWidgetConfig` carries it. */
+export type WidgetErrorReporter = (error: unknown) => void;
+
+/**
+ * Hands the **original** error to the host's `onError`, if it supplied one.
+ *
+ * This is the boundary the architecture's error-handling note describes: the
+ * raw error is still intact here, and the safe sentence the user reads is
+ * produced separately, further down, by `describeError`. Passing the described
+ * message instead would defeat the point — the host would get the sanitised
+ * string and lose the cause it needs to debug with.
+ *
+ * A callback that throws is swallowed. It belongs to the customer's page, it
+ * runs while something has already failed, and a broken logger must not turn a
+ * handled chat failure into an unhandled rejection in somebody else's
+ * application — nor replace the message the user was about to read. Nothing is
+ * written to the console: the widget runs inside a page it does not own, and
+ * `onError` exists precisely so that the host decides where diagnostics go.
+ */
+const reportToHost = (onError: WidgetErrorReporter | null | undefined, error: unknown): void => {
+  if (typeof onError !== "function") {
+    return;
+  }
+
+  try {
+    onError(error);
+  } catch {
+    /* the host's diagnostics failing is not the user's problem */
+  }
+};
+
 /** Distinct enough to key React rows within one session; not a server id. */
 const createTurnId = (): string => {
   const cryptoApi = globalThis.crypto as Crypto | undefined;
@@ -41,7 +72,17 @@ export interface WidgetChat extends WidgetChatState {
   startNewConversation: () => void;
 }
 
-export const useWidgetChat = (chatApi: ChatApi, applicationId: string): WidgetChat => {
+export const useWidgetChat = (
+  chatApi: ChatApi,
+  applicationId: string,
+  /**
+   * The host's diagnostics hook. Every failure a turn can produce passes
+   * through the single catch below — a rejected `tokenProvider`, a transport
+   * failure, any `ApiError` — which makes this the one place that sees the
+   * original error for the whole send path.
+   */
+  onError?: WidgetErrorReporter | null
+): WidgetChat => {
   const [state, dispatch] = useReducer(widgetChatReducer, initialWidgetChatState);
 
   /**
@@ -78,13 +119,16 @@ export const useWidgetChat = (chatApi: ChatApi, applicationId: string): WidgetCh
         conversationIdRef.current = result.conversationId;
         dispatch({ type: "SEND_SUCCEEDED", result, turnId: createTurnId(), at: new Date().toISOString() });
       } catch (error) {
+        // Before the dispatch, so the host is told about the failure whether or
+        // not the panel is still mounted to render it.
+        reportToHost(onError, error);
         dispatch({ type: "SEND_FAILED", error, message });
         throw error;
       } finally {
         sendingRef.current = false;
       }
     },
-    [chatApi, applicationId]
+    [chatApi, applicationId, onError]
   );
 
   const dismissError = useCallback(() => {

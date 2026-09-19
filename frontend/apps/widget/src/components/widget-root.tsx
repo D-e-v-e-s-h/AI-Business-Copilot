@@ -25,7 +25,7 @@ export interface WidgetRootProps {
  */
 export const WidgetRoot = ({ config, chatApi }: WidgetRootProps) => {
   const [open, setOpen] = useState(config.defaultOpen);
-  const chat = useWidgetChat(chatApi, config.applicationId);
+  const chat = useWidgetChat(chatApi, config.applicationId, config.onError);
 
   const horizontal = config.position === "bottom-left" ? { left: "24px" } : { right: "24px" };
 
